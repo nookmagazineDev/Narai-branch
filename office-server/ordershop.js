@@ -25,6 +25,12 @@ const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const bad = (message) => Object.assign(new Error(message), { badRequest: true });
 
 const CODE_RE = /^[A-Z][A-Z0-9]{2}$/;
+
+/**
+ * สาขาต้นทางของรายการสินค้า — ทุกร้านเบิกได้เฉพาะสินค้าที่ผูกกับสาขานี้ในชีท item (dbo.stock_item_branch)
+ * ค่าเริ่มต้น UHC · ตั้ง ORDER_ITEMS_BRANCH= (ว่าง) ใน .env = กลับไปใช้รายการที่ผู้ดูแลตั้งเองทีละร้าน (dbo.order_shop_item)
+ */
+const itemsBranch = () => str(process.env.ORDER_ITEMS_BRANCH ?? 'uhc').toLowerCase();
 const MIN_PASSWORD = 6;
 
 /** normalize รหัสสินค้าให้ตรงกับ item_key — กติกาเดียวกับ stock.js */
@@ -102,7 +108,13 @@ async function orderShopList() {
             (SELECT COUNT(*) FROM dbo.order_shop_item s WHERE s.shop_no = order_shop.shop_no) AS item_count
        FROM dbo.order_shop ORDER BY branch_code`
   );
-  return { shops: rows.map((r) => ({ ...shape(r), itemCount: Number(r.item_count) || 0 })) };
+  const branch = itemsBranch();
+  // โหมดใช้รายการของสาขาต้นทาง: ทุกร้านเบิกได้จำนวนเท่ากัน (รายการของสาขานั้น)
+  const branchCount = branch ? (await branchItems(branch)).length : 0;
+  return {
+    itemsBranch: branch ? branch.toUpperCase() : null,
+    shops: rows.map((r) => ({ ...shape(r), itemCount: branch ? branchCount : Number(r.item_count) || 0 })),
+  };
 }
 
 /**
@@ -197,11 +209,31 @@ const shopNoParam = (v) => {
 };
 
 /**
- * สินค้าที่ร้านเบิกได้ — เฉพาะที่ผู้ดูแลตั้งไว้ใน dbo.order_shop_item (ตัดของที่ปิดการใช้งานในทะเบียน)
+ * สินค้าที่ร้านเบิกได้ — ตั้ง ORDER_ITEMS_BRANCH (ค่าเริ่มต้น UHC) = ทุกร้านใช้รายการของสาขานั้น
+ * ไม่ตั้ง = เฉพาะที่ผู้ดูแลตั้งไว้ใน dbo.order_shop_item (ตัดของที่ปิดการใช้งานในทะเบียน)
  * ร้านที่ยังไม่ได้ตั้งรายการ = ได้รายการว่าง (configured: false) หน้าเว็บจะบอกให้ติดต่อผู้ดูแล
  * ใช้ทั้งตอนแสดงหน้าเบิกของและตอนตรวจใบเบิกก่อนส่ง ร้านจึงส่งของนอกรายการไม่ได้แม้ยิง API ตรง
  */
+/** สินค้าที่ผูกกับสาขาในชีท item (dbo.stock_item_branch) — ตัดของที่ปิดการใช้งาน */
+async function branchItems(branch) {
+  const rows = await queryRead(
+    `SELECT ${ITEM_COLUMNS}
+       FROM dbo.stock_item i
+      WHERE ${ACTIVE_ITEM}
+        AND EXISTS (SELECT 1 FROM dbo.stock_item_branch b WHERE b.item_key = i.item_key AND b.branch = @branch)
+      ORDER BY i.sort_order, i.item_code`,
+    { branch: { type: sql.NVarChar(50), value: branch } }
+  );
+  return rows.map(shapeItem);
+}
+
 async function orderShopItems(body) {
+  const branch = itemsBranch();
+  if (branch) {
+    shopNoParam(body.shopNo); // ยังต้องระบุร้าน (ตรวจรูปแบบเหมือนเดิม)
+    const items = await branchItems(branch);
+    return { configured: items.length > 0, items, itemsBranch: branch.toUpperCase() };
+  }
   const rows = await queryRead(
     `SELECT ${ITEM_COLUMNS}
        FROM dbo.order_shop_item s
