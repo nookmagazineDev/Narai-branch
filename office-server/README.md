@@ -164,7 +164,6 @@ powershell -ExecutionPolicy Bypass -File .\install-cloudflare-tunnel.ps1 -Token 
 - `SALES_BASE` (URL ของ ctranbetweendate)
 - `POS_TIMEOUT_MS` / `POS_RETRIES` (timeout+จำนวนครั้งที่ลองใหม่ตอนเรียก POS API, ค่าเริ่มต้น 60000 / 2)
 - `UPNP=off` ถ้าจะปิด UPnP (กรณี forward พอร์ตเองที่ router)
-- `SHEET_LOGIN_URL=off` ปิดการถามชีท User ตอนล็อกอิน (ตั้งเมื่อผู้ใช้ย้ายเข้า `hr_user` ครบแล้ว)
 
 ## Routes
 - `GET /usagebymenu?branch&start&end` — ยอดใช้วัตถุดิบแยกตามเมนู

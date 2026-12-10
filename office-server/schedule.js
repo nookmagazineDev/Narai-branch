@@ -172,70 +172,15 @@ const HISTORY_COLUMNS = `
 /* ------------------------------- actions -------------------------------- */
 
 /* ------------------------------- ล็อกอิน --------------------------------
-   ผู้ใช้เว็บย้ายจากชีท User มาอยู่ในตาราง dbo.hr_user แล้ว (ดู docs/schema-hr.sql)
+   ผู้ใช้เว็บสาขาอยู่ในตาราง dbo.hr_user (ดู docs/schema-hr.sql) ที่เดียว
+   รหัสผ่านเก็บเป็นค่าที่ย้อนกลับไม่ได้ (scrypt — ดู hr-password.js)
 
-   สิ่งที่เปลี่ยนไปจากชีท: ไม่เก็บรหัสผ่านเป็นข้อความล้วนอีกแล้ว เก็บเป็นค่าที่ย้อนกลับไม่ได้
-   (scrypt — ดู hr-password.js) ตารางหลุดออกไปก็เอาไปล็อกอินไม่ได้
+   สร้างบัญชี / กำหนดสาขา / ตั้งรหัสใหม่ / ปิดการใช้งาน ทำที่เว็บ office เมนู HR > login สาขา
+   (naraipizzeria: components/BranchUserList.jsx + lib/branchUserSql.mjs)
 
-   ชีทยังเป็น "ทางถอย" ไว้ชั่วคราว ไม่ใช่ตัวหลัก
-   ---------------------------------------------------------------------
-   ตอนเปิดใช้ครั้งแรก ตาราง hr_user ยังว่าง ถ้าตัดชีททิ้งทันทีคือทุกสาขาล็อกอินไม่ได้พร้อมกัน
-   ทั้งระบบหยุดในนาทีเดียว (เคสเดียวกับตอนเปิด getScheduleEmployees ทั้งที่ hr_employee ยังว่าง
-   แล้วหน้านับสต๊อกใช้ไม่ได้ทั้งหน้า — ดู SQL_ACTIONS ใน src/services/api.js)
-
-   จึงทำเป็น: หาใน SQL ก่อน ไม่เจอ (หรือรหัสไม่ตรง) ค่อยถามชีท ถ้าชีทผ่านก็คัดลอกเข้ามาให้เลย
-   พร้อมเข้ารหัสรหัสผ่าน ครั้งต่อไปคนนั้นจะเข้าทาง SQL ล้วนๆ ไม่แตะชีทอีก
-   -> ย้ายเองทีละคนตามการใช้งานจริง ไม่ต้องรันสคริปต์ย้ายข้อมูล ไม่มีช่วงที่ใครล็อกอินไม่ได้
-
-   ทำไมไม่เขียนสคริปต์ย้ายเหมือนพนักงาน/ตารางงาน: สคริปต์พวกนั้นอ่านชีทผ่าน gviz ซึ่งต้องตั้งชีท
-   เป็น "ผู้ที่มีลิงก์ • ผู้อ่าน" ก่อน — ชีท User มีรหัสผ่านของทุกสาขาอยู่ การเปิดลิงก์สาธารณะ
-   แม้ชั่วคราวคือเอารหัสทั้งหมดไปวางไว้กลางแจ้ง จึงย้ายผ่านการล็อกอินจริงแทน
-
-   เมื่อทุกคนล็อกอินครบแล้ว ปิดทางถอยได้ด้วยการตั้ง SHEET_LOGIN_URL=off ใน .env
+   เดิมมีทางถอยไปถามชีท User ผ่าน Apps Script (SHEET_LOGIN_URL) แล้วคัดลอกคนเข้ามาทีละคน
+   ตัดทิ้งแล้ว — ชื่อที่ไม่มีใน hr_user ล็อกอินไม่ได้ ต้องให้ office สร้างบัญชีให้
 ------------------------------------------------------------------------- */
-
-/* URL ของ Apps Script เดิม (ตัวเดียวกับ SCRIPT_URL ใน src/services/api.js ซึ่งเปิดเผยอยู่แล้ว
-   เพราะอยู่ในโค้ดหน้าเว็บ) ใส่ค่าเริ่มต้นไว้เพื่อไม่ให้ "ลืมตั้ง .env" กลายเป็นล็อกอินไม่ได้ทั้งระบบ
-   ตั้ง SHEET_LOGIN_URL=off เมื่อย้ายครบแล้วและต้องการตัดชีทออกจากเส้นทางล็อกอินถาวร */
-const DEFAULT_SHEET_LOGIN_URL =
-  'https://script.google.com/macros/s/AKfycbwsGv4sz5ljPtdq347Y8zKaDP9FCLKAKKUNCPY5tarhAiAYz8RZdrC_nltVTeT0WWIXjA/exec';
-
-function sheetLoginUrl() {
-  const v = str(process.env.SHEET_LOGIN_URL || DEFAULT_SHEET_LOGIN_URL);
-  return /^(off|none|disabled|0)$/i.test(v) ? '' : v;
-}
-
-/**
- * ถามชีทเดิมว่าชื่อ/รหัสนี้ผ่านไหม — ใช้เฉพาะตอน SQL ยังไม่มีคนนี้ (หรือรหัสในชีทถูกแก้)
- * @returns {Promise<{branch: string, outletId: string}|null>} null = ชีทบอกว่าไม่ผ่าน
- * @throws  เมื่อติดต่อชีทไม่ได้ — ต่างจาก "ไม่ผ่าน" คนละเรื่องกัน ผู้เรียกต้องแยกให้ออก
- */
-async function sheetLogin(username, password) {
-  const url = sheetLoginUrl();
-  if (!url) return null;
-
-  const res = await fetch(url, {
-    method: 'POST',
-    // ไม่ใส่ Content-Type ให้เป็น text/plain เหมือนที่หน้าเว็บทำ (GAS ไม่รองรับ preflight)
-    body: JSON.stringify({ action: 'login', username, password }),
-    redirect: 'follow',
-    signal: AbortSignal.timeout(20000),
-  });
-
-  const text = await res.text();
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    // GAS ล่ม/ติดลิมิตจะตอบเป็นหน้า HTML — ถือเป็น "ติดต่อไม่ได้" ไม่ใช่ "รหัสผิด"
-    throw new Error('ชีทผู้ใช้ตอบกลับมาไม่ใช่ JSON (Apps Script อาจล่มหรือถูกจำกัดชั่วคราว)');
-  }
-
-  if (payload?.status === 'success' && payload.data) {
-    return { branch: str(payload.data.branch), outletId: str(payload.data.outletId) };
-  }
-  return null; // ชีทตอบชัดว่าชื่อ/รหัสไม่ถูก
-}
 
 /** เพิ่ม/อัปเดตผู้ใช้หนึ่งคนใน hr_user พร้อมเข้ารหัสรหัสผ่าน */
 async function upsertUser({ username, password, branch, outletId, displayName }) {
@@ -339,7 +284,7 @@ async function login(body) {
   const row = rows[0] || null;
 
   if (row && !row.is_active) {
-    // ปิดการใช้งานไว้ = ห้ามเข้า และห้ามไปถามชีทต่อ ไม่งั้นการปิดบัญชีจะไม่มีผลจริง
+    // ปิดการใช้งานไว้ = ห้ามเข้า (เปิดใหม่ได้ที่เว็บ office เมนู HR > login สาขา)
     throw Object.assign(new Error('บัญชีนี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ'), { badRequest: true });
   }
 
@@ -359,25 +304,8 @@ async function login(body) {
     }
   }
 
-  // ไม่มีชื่อนี้ใน SQL หรือรหัสไม่ตรง (เช่น เพิ่งไปแก้รหัสในชีท) -> ถามชีทเป็นทางถอย
-  const fromSheet = await sheetLogin(username, password);
-  if (!fromSheet) throw invalid();
-
-  await upsertUser({
-    username,
-    password,
-    branch: fromSheet.branch,
-    outletId: fromSheet.outletId,
-    displayName: row?.display_name,
-  });
-  console.info(`คัดลอกผู้ใช้ "${username}" (สาขา ${fromSheet.branch}) จากชีทเข้า hr_user แล้ว`);
-
-  return payloadWithRegistryOutlet({
-    username,
-    branch: fromSheet.branch,
-    outletId: fromSheet.outletId,
-    name: row?.display_name || '',
-  });
+  // ไม่มีชื่อนี้ หรือรหัสไม่ตรง — ไม่บอกว่าเป็นกรณีไหน (ดูเหตุผลที่หัวฟังก์ชัน)
+  throw invalid();
 }
 
 /** รายชื่อสาขา — ตอบเป็น [{name, outletId}] ให้ตรงกับที่หน้าเว็บอ่าน (br.name) */

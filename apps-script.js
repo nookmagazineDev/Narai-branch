@@ -1,3 +1,6 @@
+// ⚠️ เลิกใช้แล้ว — แอปสาขาไม่เรียก Apps Script นี้อีก (ทุก action อยู่ที่ office-server + SQL Server)
+//    ไฟล์นี้เหลือไว้เป็นประวัติเท่านั้น ไม่ต้องวาง/deploy ใหม่ และปิด deployment เดิมทิ้งได้
+
 // --- ตั้งค่า ID ของ Spreadsheet ข้อมูลยอดขาย/เป้าหมาย ---
 var SALES_DATA_SPREADSHEET_ID = '1kxVqX_hp5B0YTNSPj7mhyFl1OLbnhN-dIWm9ywzHA60';
 
