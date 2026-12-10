@@ -9,8 +9,7 @@ export const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwsGv4sz5ljPt
 // ที่เหลือยังวิ่งไปชีทเหมือนเดิม — ย้ายทีละกลุ่มได้โดยไม่ต้องแก้หน้าเว็บสักหน้า
 // รูปแบบ request/response เหมือนกันทั้งสองทาง หน้าเว็บจึงไม่รู้ว่าข้อมูลมาจากไหน
 //
-// ยังไม่ย้าย getBranches: อีก 7 หน้าที่ไม่เกี่ยวกับตารางงานใช้อยู่ (และบางหน้าอ่าน outletId ด้วย)
-// รอย้ายพร้อมกลุ่มของหน้านั้นๆ จะได้ทดสอบพร้อมกัน — /api/schedule รองรับ action นี้ไว้แล้ว
+// เหลือ Apps Script แค่ทางสำรองตอนล็อกอิน (loginUser ด้านล่าง) — ทุก action อื่นอยู่ใน SQL_ACTIONS แล้ว
 // ---------------------------------------------------------------------------
 const SQL_ENDPOINT = '/api/schedule';
 
@@ -129,12 +128,11 @@ const SQL_ACTIONS = new Set([
   // getGoodsToReceive อ่านสิ่งที่โกดังจัดไว้ (dbo.store_fulfillment ที่ storefct เขียน) ส่วนอีกสอง
   // ตัวเขียน dbo.store_receiving ที่ storefct อ่านไปแสดงและกดอนุมัติ
   // ถ้าสลับข้างเดียว สาขาจะไม่เห็นใบที่โกดังเพิ่งจัด หรือโกดังจะไม่เห็นว่าสาขารับแล้ว
-  //
-  // uploadReceivePhotos ไม่ได้อยู่ในลิสต์นี้โดยตั้งใจ — รูปยังขึ้น Google Drive ผ่าน Apps Script
-  // เพราะ SQL Server เขียน Drive ไม่ได้
   'getGoodsToReceive',          // ReceiveGoods
   'saveGoodsReceived',          // ReceiveGoods
   'confirmReceivedItem',        // ReceiveGoods
+  // รูปหลักฐานเก็บบนเครื่อง office-server (เดิมขึ้น Google Drive ผ่าน Apps Script) — ลิงก์ดู fileHref()
+  'uploadReceivePhotos',        // ReceiveGoods
 
   // กลุ่มที่ 3.2 — ใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ) ดู office-server/storework.js
   // เดิม Apps Script อ่าน/เขียน 4 ชีท (ดึงข้อมูลใบเบิก/ยกเลิกใบเบิก/จัดของ/รับของ) — ตอนนี้ใช้ตารางที่ storefct
@@ -154,6 +152,11 @@ const SQL_ACTIONS = new Set([
   // กลุ่มที่ 4 — หน้าล็อกอิน (ผู้ใช้ย้ายจากชีท User ไปตาราง hr_user)
   // ห้ามเรียกด้วย apiCall() ตรงๆ ให้ใช้ loginUser() แทน เพราะมันมีทางถอยเมื่อ office-server ล่ม
   'login',                      // Login
+
+  // กลุ่มที่ 5 — รายชื่อสาขา (dbo.hr_branch ทะเบียนเดียวกับที่ล็อกอินใช้หา outletId)
+  // ทุกหน้าที่เรียกเป็นดรอปดาวน์ของแอดมิน (สิทธิ์ all) — คนทั่วไปได้แค่สาขาตัวเอง
+  'getBranches',                // Attendance, MonthEndClosing, ScheduleHistory/Weekly, StockList,
+                                // DashboardHome, ExpenseEntry, StockTotalList, SalesSearch, scanAlerts
 ]);
 
 // ---------------------------------------------------------------------------
@@ -190,6 +193,21 @@ const normalizeDate = (v) => {
 const photoHref = (v) => {
   const s = String(v ?? '').trim();
   return s.startsWith('file:') ? `${SQL_ENDPOINT}?file=${encodeURIComponent(s.slice(5))}` : s;
+};
+
+/**
+ * ลิงก์เต็ม (มีโดเมน) ของไฟล์ที่ office-server คืนมาเป็น 'file:...'
+ * ใช้กับค่าที่จะถูกบันทึกแล้วเปิดจากเว็บอื่น เช่น รูปหลักฐานรับของที่แอปคลังเปิดดู
+ * ลิงก์แบบ /api/... เฉยๆ จะไปเปิดบนโดเมนของแอปคลังแล้วหาไฟล์ไม่เจอ
+ */
+export const fileHref = (v) => {
+  const href = photoHref(v);
+  if (!href.startsWith('/')) return href;
+  try {
+    return new URL(href, window.location.origin).href;
+  } catch {
+    return href;
+  }
 };
 
 /**

@@ -414,26 +414,13 @@ export default function ScheduleWeekly() {
   // ดรอปดาวน์นี้เป็นทางเดียวที่แอดมินจะเลือกสาขาได้ ถ้าโหลดไม่ขึ้นคือทั้งหน้าใช้ไม่ได้เลย
   // เดิมถามชีท (Apps Script) ทางเดียวและถามครั้งเดียวตอนเปิดหน้า — ชีทช้า/ติดลิมิตเมื่อไหร่
   // ดรอปดาวน์ว่างค้างถาวร เหลือแค่ toast ที่หายไปเอง แอดมินจึงเห็นหน้าเปล่า "ดูไม่ได้"
-  // ตอนนี้ถาม office-server (dbo.hr_branch) ก่อน เพราะเป็นเครื่องเดียวกับที่ให้ข้อมูลส่วนที่เหลือ
-  // ของหน้านี้อยู่แล้ว ไม่ได้/ว่างค่อยถอยไปชีท และกด "ลองใหม่" ได้จากแถบแจ้งเตือน
+  // ตอนนี้อ่าน office-server (dbo.hr_branch) ทางเดียว ไม่มีชีทให้ถอยแล้ว — กด "ลองใหม่" ได้จากแถบแจ้งเตือน
   useEffect(() => {
     if (!isAll || branches.length > 0) return;
     let alive = true;
     (async () => {
-      let sqlError = null;
-      try {
-        const res = await apiCall('getBranches', {}, { via: 'sql' });
-        if (Array.isArray(res.data) && res.data.length > 0) return res.data;
-      } catch (err) {
-        sqlError = err;
-        console.warn('อ่านรายชื่อสาขาจาก SQL ไม่สำเร็จ จะใช้ชีทแทน:', err?.message || err);
-      }
-      try {
-        const res = await apiCall('getBranches', {}, { via: 'sheet' });
-        return res.data || [];
-      } catch (err) {
-        throw sqlError || err;
-      }
+      const res = await apiCall('getBranches', {});
+      return Array.isArray(res?.data) ? res.data : [];
     })()
       .then((list) => {
         if (!alive) return;

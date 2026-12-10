@@ -200,7 +200,9 @@ function doPost(e) {
       saveSupCost: 1, getSupCost: 1,
       // ใบเบิกค้าง (สถานะ + ปุ่มยกเลิก) ย้ายไป SQL — ดู office-server/storework.js
       // ชีท "ยกเลิกใบเบิก" เหลือไว้เป็นของเก่าให้เว็บ office อ่าน (getCancelledOrders)
-      cancelPendingOrder: 1, getPendingOrderStatus: 1
+      cancelPendingOrder: 1, getPendingOrderStatus: 1,
+      // รายชื่อสาขา (dbo.hr_branch) / รูปหลักฐานรับของ (เก็บบน office-server) / สำเนาใบสั่งลงชีท plan (เลิกแล้ว)
+      getBranches: 1, uploadReceivePhotos: 1, savePlanOrderLog: 1
     };
     if (MOVED_TO_SQL[action]) {
       return ContentService.createTextOutput(JSON.stringify({

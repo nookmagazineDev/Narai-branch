@@ -385,19 +385,29 @@ async function getBranches(body, session) {
   const rows = await queryRead(
     `SELECT branch, branch_name, outlet_id FROM dbo.hr_branch WHERE is_active = 1 ORDER BY branch`
   );
-  const seen = new Set();
-  return rows
+  // รหัสที่เป็นร้านเดียวกันให้เหลือรายการเดียวในดรอปดาวน์ ไม่งั้นผู้ใช้สิทธิ์ all
+  // จะเห็น zjp กับ sjp เป็นสองสาขาทั้งที่เป็นร้านเดียว แล้วเลือกผิดกันได้
+  // เหลือรหัสตัวแรกของพวง (zjp = รหัสที่สาขาล็อกอินจริง) ไม่ใช่ตัวที่มาก่อนตามตัวอักษร
+  // เพราะบางหน้า (ปิดยอดสิ้นเดือน/ค่าใช้จ่าย) บันทึกด้วยรหัสที่แอดมินเลือก ต้องตรงกับที่สาขาใช้
+  const groups = new Map();
+  for (const r of rows) {
+    const code = str(r.branch).toLowerCase();
+    if (!code || isAllBranches(code)) continue;
     // user ที่ไม่ใช่สิทธิ์ all เห็นแค่สาขาตัวเอง (รวมรหัสพี่น้องที่เป็นร้านเดียวกัน)
-    .filter((r) => !session || session.isAll || sameBranch(r.branch, session.branch))
-    // รหัสที่เป็นร้านเดียวกันให้เหลือรายการเดียวในดรอปดาวน์ ไม่งั้นผู้ใช้สิทธิ์ all
-    // จะเห็น zjp กับ sjp เป็นสองสาขาทั้งที่เป็นร้านเดียว แล้วเลือกผิดกันได้
-    .filter((r) => {
-      const key = branchGroup(r.branch).slice().sort().join('|');
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
+    if (session && !session.isAll && !sameBranch(code, session.branch)) continue;
+    const group = branchGroup(code);
+    const key = group.slice().sort().join('|');
+    const prev = groups.get(key);
+    if (!prev) { groups.set(key, { row: r, outletId: r.outlet_id ?? null, primary: group[0] }); continue; }
+    if (code === prev.primary) prev.row = r;
+    if (prev.outletId === null || prev.outletId === undefined) prev.outletId = r.outlet_id ?? null;
+  }
+  return [...groups.values()]
+    .map(({ row, outletId }) => {
+      const r = row.outlet_id === null || row.outlet_id === undefined ? { ...row, outlet_id: outletId } : row;
+      return { name: r.branch, fullName: r.branch_name || r.branch, outletId: r.outlet_id ?? null };
     })
-    .map((r) => ({ name: r.branch, fullName: r.branch_name || r.branch, outletId: r.outlet_id ?? null }));
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 
 /* ---------------------------------------------------------------------------

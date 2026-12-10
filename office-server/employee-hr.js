@@ -88,7 +88,8 @@ export function durationThai(startYmd, endYmd) {
    ในฐานข้อมูลเก็บเป็น 'file:<โฟลเดอร์ย่อย>/<ชื่อไฟล์>' หน้าเว็บแต่ละฝั่งแปลงเป็นลิงก์ของตัวเอง */
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const fileRoot = () => resolve(process.env.EMPLOYEE_FILE_DIR || join(SERVER_DIR, 'uploads'));
-const FILE_KINDS = ['photos', 'attachments'];
+// receive = รูปหลักฐานของหน้า "รับสินค้า" (แถวที่แก้ไขจำนวน) — เดิมขึ้น Google Drive ผ่าน Apps Script
+const FILE_KINDS = ['photos', 'attachments', 'receive'];
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const safeName = (v) => str(v).normalize('NFC').replace(/[^\p{L}\p{M}\p{N}._-]+/gu, '_').replace(/^[._]+/, '').slice(-80) || 'file';
@@ -108,6 +109,19 @@ async function saveFile(kind, name, buf) {
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, name), buf);
   return `file:${kind}/${name}`;
+}
+
+/**
+ * เก็บรูปจาก data URI ลงโฟลเดอร์ kind แล้วคืน 'file:<kind>/<ชื่อไฟล์>' — ให้ไฟล์อื่นใช้ร่วม (เช่น storework.js)
+ * ชื่อไฟล์ต่อท้ายตัวสุ่มเสมอ ลิงก์จึงเดาไม่ได้
+ */
+export async function saveImageFile(kind, baseName, dataUri, mimeType) {
+  if (!FILE_KINDS.includes(kind)) throw new Error(`ไม่รู้จักโฟลเดอร์ไฟล์ ${kind}`);
+  const mime = str(mimeType).toLowerCase();
+  if (mime && !mime.startsWith('image/')) throw badRequest('กรุณาแนบไฟล์รูปภาพ');
+  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+  const buf = decodeDataUri(dataUri);
+  return saveFile(kind, `${safeName(baseName)}-${rand()}.${ext}`, buf);
 }
 
 /** GET /employee-files?path=photos/xxx.jpg — ผูกใน server.js (API_TOKEN ตรวจไว้แล้วที่ middleware) */

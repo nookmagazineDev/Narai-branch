@@ -37,7 +37,6 @@ office-server จึงต่อสอง pool จากค่าตั้งช
 | หน้ารับของ + สถานะใบเบิก (ไฟล์ `1bxohT…`) | ทีมสโตร์/ครัวกลางกรอกแท็บ "จัดของ" เอง ย้ายฝ่ายเดียวแล้วเขาทำงานไม่ได้ |
 | ทะเบียนสินค้า ชีท `item` (ไฟล์ BOM) | ฝ่ายจัดซื้อยังกรอกที่นี่เหมือนเดิม แต่**ไม่มีหน้าไหนอ่านชีทนี้ตรง ๆ แล้ว** — office-server ซิงก์เข้า `dbo.stock_item` ให้ทุกชั่วโมง (ดูหัวข้อถัดไป) |
 | รายจ่าย Supplier ชีท `ต้นทุนจากsup` | เป็นข้อมูลนำเข้าจากภายนอก คนกรอกเอง |
-| `getBranches` | อีก 7 หน้าที่ไม่เกี่ยวกับสต๊อกใช้ร่วมกัน รอย้ายพร้อมกลุ่มนั้น |
 
 **ชีทราคากลาง `8.2` เลิกใช้แล้ว** — `/api/stockcount` (โหมดปกติ) เปลี่ยนไปคูณราคาจาก
 `dbo.stock_item.price` ซึ่งเป็นราคาช่อง C ของชีท `item` ทะเบียนตัวจริง เหตุผลเดียวกับที่หน้ากรอก
@@ -202,8 +201,9 @@ node scripts/test-stock.mjs --branch=crm
 
 **ชีทใบสั่ง/ใบเบิกที่รอส่ง** (`1bxohT8wK4ySAJgqGHEg9JHp0KJJKG7SVUEhJksBgBSI`) ผูกกับ POS
 `getPendingOrderStatus` / `cancelPendingOrder` ย้ายไป SQL แล้ว (storefct โหมด `STORE_SOURCE=sql` ไม่เขียนชีทแล้ว
-สถานะที่อ่านจากชีทจึงค้าง) แท็บ `ยกเลิกใบเบิก` เหลือไว้ให้เว็บ office อ่านของเก่า (Apps Script `getCancelledOrders`)
-ส่วน `savePlanOrderLog` ยังต้องยืนยันก่อนว่ามีระบบอื่นนอกรีโปนี้อ่านชีท `plan` อยู่หรือเปล่า
+สถานะที่อ่านจากชีทจึงค้าง) ประวัติในแท็บ `ยกเลิกใบเบิก` ย้ายเข้า `dbo.store_cancelled_doc` ด้วย
+`node scripts/import-store-sql.mjs ยกเลิกใบเบิก` (รีโป narai-storefct) แล้วเว็บ office อ่านจาก SQL อย่างเดียว
+`savePlanOrderLog` (สำเนาใบสั่งลงชีท `plan`) เลิกแล้ว — ยืนยันแล้วว่าไม่มีใครใช้ชีทนั้น
 
 ## action ที่เหลือของหน้านับสต๊อก
 
@@ -222,8 +222,12 @@ node scripts/test-stock.mjs --branch=crm
 | `getItemRegistry` | ทะเบียนรวมทุกสาขา — ใช้ตีราคามูลค่าสต๊อก และเป็นทางถอยของ `?prices=1&codes=` เมื่อทะเบียนของสาขาไม่ได้ระบุรายการคงที่ของหน้ากรอกรายจ่ายไว้ | 4 (เสร็จแล้ว) |
 | `getGoodsToReceive` / `saveGoodsReceived` / `confirmReceivedItem` | หน้ารับสินค้า | ย้ายแล้ว (ดู receive-goods-sql.md) |
 | `getPendingOrderStatus` / `cancelPendingOrder` | สถานะ + ปุ่มยกเลิกของใบเบิกค้าง — อ่าน `store_fetched_log` / `store_fulfillment` / `store_receiving` / `store_cancelled_doc` (office-server/storework.js) | ย้ายแล้ว |
-| `savePlanOrderLog` | สำเนาใบสั่งลงชีท `plan` ไว้ดู (ตัวจริงอยู่ POS) | ยังไม่ย้าย |
-| `getBranches` | รายชื่อสาขา | ย้ายพร้อมกลุ่มหน้าอื่นที่ใช้ร่วมกัน (ดู hr-sql-migration.md) |
+| `uploadReceivePhotos` | รูปหลักฐานหน้ารับสินค้า — เก็บบนเครื่อง office-server โฟลเดอร์ `uploads/receive` (เดิม Google Drive) เปิดผ่าน `/api/schedule?file=receive/...` | ย้ายแล้ว |
+| `savePlanOrderLog` | สำเนาใบสั่งลงชีท `plan` ไว้ดู (ตัวจริงอยู่ POS) | เลิกแล้ว ไม่มีใครใช้ชีท |
+| `getBranches` | รายชื่อสาขา — `dbo.hr_branch` | ย้ายแล้ว |
+
+หลังย้ายชุดนี้ แอปสาขาเหลือเรียก Apps Script ทางเดียว คือทางสำรองตอนล็อกอิน (`loginUser()` ใน
+`src/services/api.js` และ `SHEET_LOGIN_URL` ใน office-server/schedule.js) — ปิดได้เมื่อทุกคนล็อกอินผ่าน SQL ครบแล้ว
 
 ## เปิดใช้จริงอย่างไร (ทำตามลำดับนี้)
 
