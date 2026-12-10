@@ -1,22 +1,19 @@
 /* global __BUILD_ID__ */
 import { branchCodes } from '../utils/branchAlias';
 
-export const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwsGv4sz5ljPtdq347Y8zKaDP9FCLKAKKUNCPY5tarhAiAYz8RZdrC_nltVTeT0WWIXjA/exec";
-
 // ---------------------------------------------------------------------------
-// การย้ายจาก Google Apps Script ไป SQL Server (เครื่อง 203.154.185.48)
-// action ที่อยู่ในลิสต์นี้จะถูกส่งไปที่ /api/schedule (ต่อ MS SQL ตรง) แทน Apps Script
-// ที่เหลือยังวิ่งไปชีทเหมือนเดิม — ย้ายทีละกลุ่มได้โดยไม่ต้องแก้หน้าเว็บสักหน้า
-// รูปแบบ request/response เหมือนกันทั้งสองทาง หน้าเว็บจึงไม่รู้ว่าข้อมูลมาจากไหน
+// ทุก action ส่งไปที่ /api/schedule -> office-server -> SQL Server (เครื่อง 203.154.185.48)
 //
-// เหลือ Apps Script แค่ทางสำรองตอนล็อกอิน (loginUser ด้านล่าง) — ทุก action อื่นอยู่ใน SQL_ACTIONS แล้ว
+// เดิมหน้าเว็บคุยกับ Google Apps Script (อ่าน/เขียนชีท) แล้วย้ายมา SQL ทีละกลุ่มผ่านลิสต์ SQL_ACTIONS
+// ตอนนี้ย้ายครบทุก action แล้ว รวมถึงล็อกอิน — ไม่มีทางถอยไปชีทอีก ลิสต์นั้นจึงเลิกใช้
+// ผู้ใช้สาขาสร้าง/กำหนดสาขา/ตั้งรหัสที่เว็บ office เมนู HR > login สาขา (ตาราง hr_user)
 // ---------------------------------------------------------------------------
 const SQL_ENDPOINT = '/api/schedule';
 
 /* ───────────── จับเครื่องที่ยังถือไฟล์ชุดเก่าค้างอยู่ ─────────────
-   หน้าเว็บเลือกว่าจะยิงไป SQL หรือ Apps Script จาก SQL_ACTIONS ซึ่งถูก "ฝังอยู่ในไฟล์ JavaScript
-   ที่เบราว์เซอร์โหลดไป" ไม่ใช่ค่าที่ถามเซิร์ฟเวอร์ตอนใช้งาน เครื่องที่แคชไฟล์ชุดเก่าไว้ (หรือเปิดจาก
-   bookmark ของ deployment เก่า) จึงยังยิงไป Apps Script แล้วอ่าน-เขียนชีทต่อไปได้เงียบ ๆ
+   เส้นทางของแต่ละ action ถูก "ฝังอยู่ในไฟล์ JavaScript ที่เบราว์เซอร์โหลดไป" ไม่ใช่ค่าที่ถามเซิร์ฟเวอร์
+   ตอนใช้งาน สมัยที่ยังย้ายไม่ครบ เครื่องที่แคชไฟล์ชุดเก่าไว้ (หรือเปิดจาก bookmark ของ deployment เก่า)
+   จึงยังยิงไป Apps Script แล้วอ่าน-เขียนชีทต่อไปได้เงียบ ๆ
    เคสจริง: สาขา CRM นับสต๊อกวันที่ 20/09/2026 ลงชีท ส่วนแอดมินดู SQL เห็นแค่ 17/09 ไม่มีอะไรฟ้อง
 
    /api/schedule ตอบ header x-app-build = รุ่นที่ deploy อยู่จริง เทียบกับรุ่นที่ฝังมากับไฟล์นี้
@@ -45,119 +42,6 @@ function checkBuild(response) {
     // ไม่มี window (เทส/SSR) — แค่ตั้งธงไว้ก็พอ
   }
 }
-
-// เปิดทีละกลุ่ม ไม่เปิดรวดเดียว เพราะบาง action มีหน้าอื่นใช้ร่วมด้วย
-//
-// รอบแรกเคยเปิด getScheduleEmployees ทั้งที่ hr_employee ยังว่าง ผลคือ
-// "หน้านับสต๊อก/ขอเบิก" ที่ใช้ action เดียวกันดึงรายชื่อผู้เบิก-ผู้นับ กลายเป็นดรอปดาวน์ว่าง
-// ใช้งานไม่ได้ทั้งหน้า — ก่อนเปิดตัวไหนต้องไล่ดูก่อนว่ามีหน้าไหนเรียกบ้าง
-//
-// สถานะข้อมูลตอนเปิดกลุ่มนี้: พนักงาน 356 คน, กะ 2,412 แถว (ย้อนหลัง 1 เดือน),
-// กะที่หาเจ้าของไม่เจอ 6 แถว (0.25%)
-const SQL_ACTIONS = new Set([
-  // กลุ่มที่ 1 — กระทบเฉพาะหน้าลงตารางงานกับหน้าประวัติ ไม่มีหน้าอื่นเรียก
-  'getHistoryData',        // ScheduleWeekly, ScheduleHistory
-  'saveTimesheet',         // ScheduleWeekly
-  'updateOTApprovalBulk',  // ScheduleHistory
-  'updateWorkStation',     // ยังไม่มีหน้าไหนเรียก
-  'getScheduleLocks',      // ScheduleWeekly (วันที่ออฟฟิศล็อกตารางไว้)
-  'getBranchStats',        // ScheduleWeekly (การ์ดเป้าขาย)
-  'getDailySales',         // ScheduleHistory (การ์ดยอดขาย)
-
-  // กลุ่มที่ 2 — อ่านจาก SQL เพื่อความเร็ว แต่ยังเช็คของใหม่จากชีทเงียบๆ ข้างหลัง
-  // ห้ามเรียก action นี้ด้วย apiCall() ตรงๆ ให้ใช้ fetchEmployees() แทน
-  // เพราะมันจัดการ fallback ตอน SQL ว่าง การรวมรหัสสาขาพี่น้อง และการซิงก์กลับให้ครบ
-  //
-  // getEmployees (หน้ารายชื่อพนักงาน) ไม่ได้อยู่ในลิสต์นี้ทั้งที่อ่าน SQL เหมือนกัน
-  // เพราะ fetchEmployees() สั่งเส้นทางเองด้วย via: 'sql' / 'sheet' ทีละครั้ง
-  // ถ้าใส่ไว้ที่นี่ด้วย การอ่านชีทเพื่อเช็คของใหม่จะถูกส่งไป SQL แทน กลายเป็นไม่เคยเช็คชีทเลย
-  'getScheduleEmployees',  // ScheduleWeekly + StockList (หน้านับสต๊อก) ใช้ร่วมกัน
-
-  // กลุ่มที่ 3 — เมนูสต๊อก (นับสต๊อก/ขอเบิก, รวมสต๊อกทุกสาขา, ปิดยอดสิ้นเดือน, ของเสีย)
-  //
-  // ทั้งชุดต้องสลับพร้อมกัน เพราะอ่านกับเขียนอ้างข้อมูลก้อนเดียวกัน — ถ้าเปิดแค่ฝั่งอ่าน
-  // สาขานับเสร็จกดบันทึกแล้วหน้าจะยังโชว์ยอดเก่า เหมือนบันทึกไม่ติด
-  //
-  // การ์ดมูลค่าสต๊อกบนหน้า Dashboard (/api/stockcount) ย้ายมาอ่าน SQL พร้อมกันแล้ว
-  // ส่วนที่ยังอยู่บนชีทคือหน้ารับของกับสถานะใบเบิก เพราะเป็นชีทที่ทีมสโตร์กรอกเอง
-  'getStockItems',              // StockList
-  'stockPulse',                 // StockList — เช็คเบา ๆ ว่ามีเครื่องอื่นบันทึกอะไรใหม่ไหม
-  'getStockTotal',              // StockTotalList
-  'saveStock',                  // StockList — บันทึกการนับ + ใบเบิก + ยอดยกมา
-  'updateStorageCategory',      // StockList
-  'saveAvgPerHead',             // StockList
-  'saveBranchPercentagesBulk',  // StockList
-  'getClosingItems',            // MonthEndClosing
-  'getMonthEndClosing',         // MonthEndClosing
-  'saveMonthEndClosing',        // MonthEndClosing
-  'saveWaste',                  // Waste
-
-  // กลุ่มที่ 3.01 — กรอกรายจ่าย (ต้นทุนจาก Supplier) ย้ายจากชีท "ต้นทุนจากsup" (ดู office-server/supcost.js)
-  // อ่านกับเขียนต้องสลับพร้อมกัน ไม่งั้นบันทึกลง SQL แล้วโหลดกลับจากชีท เหมือนบันทึกไม่ติด
-  'getSupCost',                 // ExpenseEntry
-  'saveSupCost',                // ExpenseEntry
-
-  // กลุ่มที่ 3.05 — ยูนิฟอร์มพนักงาน (ปุ่มรูปเสื้อในหน้ารายชื่อพนักงาน)
-  //
-  // ทั้งชุดเป็นของใหม่ ไม่เคยมีใน Apps Script จึงไม่มีทางถอยไปชีท — เครื่องที่ถือไฟล์เก่า
-  // จะไม่มีปุ่มนี้ให้กดอยู่แล้ว
-  // สาขาส่งคำขอ -> ออฟฟิศ (naraipizzeria) อนุมัติและออกใบเบิก -> สาขากดได้รับของ (ดู office-server/uniform.js)
-  'getUniformItems',
-  'getUniformSummary',
-  'getEmployeeUniform',
-  'submitUniformRequest',
-  'receiveUniformRequest',
-
-  // กลุ่มที่ 3.06 — หน้าสแกนเข้า-ออก: แก้เวลาสแกนที่ขาด/ผิด (ปุ่ม "แก้ไข" ในตารางสรุปรายวัน)
-  // ของใหม่ทั้งชุด ไม่เคยมีใน Apps Script — ดู office-server/attendance.js
-  'getScanFixes',
-  'saveScanFix',
-  'deleteScanFix',
-
-  // กลุ่มที่ 3.07 — หน้ารายชื่อพนักงาน: สัญชาติ (ไทย/ต่างชาติ) + เอกสารพนักงานต่างชาติและวันหมดอายุ
-  // ของใหม่ทั้งชุด ไม่เคยมีใน Apps Script — ดู office-server/employee-doc.js
-  'getEmployeeDocs',
-  'saveEmployeeDoc',
-  'linkEmployeeDoc',
-  'deleteEmployeeDoc',
-  'importEmployeeDocs',
-
-  // กลุ่มที่ 3.1 — หน้ารับสินค้า
-  //
-  // ต้องสลับพร้อมกับที่แอป storefct สลับ STORE_SOURCE=sql เพราะทั้งสองฝั่งอ้างข้อมูลก้อนเดียวกัน:
-  // getGoodsToReceive อ่านสิ่งที่โกดังจัดไว้ (dbo.store_fulfillment ที่ storefct เขียน) ส่วนอีกสอง
-  // ตัวเขียน dbo.store_receiving ที่ storefct อ่านไปแสดงและกดอนุมัติ
-  // ถ้าสลับข้างเดียว สาขาจะไม่เห็นใบที่โกดังเพิ่งจัด หรือโกดังจะไม่เห็นว่าสาขารับแล้ว
-  'getGoodsToReceive',          // ReceiveGoods
-  'saveGoodsReceived',          // ReceiveGoods
-  'confirmReceivedItem',        // ReceiveGoods
-  // รูปหลักฐานเก็บบนเครื่อง office-server (เดิมขึ้น Google Drive ผ่าน Apps Script) — ลิงก์ดู fileHref()
-  'uploadReceivePhotos',        // ReceiveGoods
-
-  // กลุ่มที่ 3.2 — ใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ) ดู office-server/storework.js
-  // เดิม Apps Script อ่าน/เขียน 4 ชีท (ดึงข้อมูลใบเบิก/ยกเลิกใบเบิก/จัดของ/รับของ) — ตอนนี้ใช้ตารางที่ storefct
-  // เขียนอยู่แล้ว (store_fetched_log/store_fulfillment) + store_receiving + store_cancelled_doc
-  // ยกเลิกแล้วหน้าแพลนสินค้าของ office ก็อ่านตารางเดียวกันไปตัดใบออกจากยอด
-  'getPendingOrderStatus',      // StockList
-  'cancelPendingOrder',         // StockList
-
-  // กลุ่มที่ 3.08 — พนักงาน: ย้ายจาก Google Sheet มา SQL ทั้งหมด (ดู office-server/employee-hr.js)
-  // ห้ามถอยไปชีท — ชีทไม่ได้เป็นตัวหลักแล้ว เขียนลงชีทเท่ากับข้อมูลหาย
-  'getNextHrCode',             // AddEmployee
-  'addEmployee',               // AddEmployee
-  'resignEmployee',            // EmployeeList
-  'updateEmployeeLoga',        // EmployeeList
-  'uploadEmployeePhoto',       // EmployeeList
-
-  // กลุ่มที่ 4 — หน้าล็อกอิน (ผู้ใช้ย้ายจากชีท User ไปตาราง hr_user)
-  // ห้ามเรียกด้วย apiCall() ตรงๆ ให้ใช้ loginUser() แทน เพราะมันมีทางถอยเมื่อ office-server ล่ม
-  'login',                      // Login
-
-  // กลุ่มที่ 5 — รายชื่อสาขา (dbo.hr_branch ทะเบียนเดียวกับที่ล็อกอินใช้หา outletId)
-  // ทุกหน้าที่เรียกเป็นดรอปดาวน์ของแอดมิน (สิทธิ์ all) — คนทั่วไปได้แค่สาขาตัวเอง
-  'getBranches',                // Attendance, MonthEndClosing, ScheduleHistory/Weekly, StockList,
-                                // DashboardHome, ExpenseEntry, StockTotalList, SalesSearch, scanAlerts
-]);
 
 // ---------------------------------------------------------------------------
 // รายชื่อพนักงาน: SQL (hr_employee) เป็นตัวหลัก
@@ -254,7 +138,7 @@ const normalizeEmployee = (e) => {
 export const fetchEmployees = async (branch, { includeResigned = false } = {}) => {
   const b = String(branch || '').trim();
   if (!b) return { status: 'success', data: [] };
-  const res = await apiCall('getEmployees', { branch: b, includeResigned }, { via: 'sql' });
+  const res = await apiCall('getEmployees', { branch: b, includeResigned });
   if (res?.status !== 'success') return res;
   return { status: 'success', data: (Array.isArray(res.data) ? res.data : []).map(normalizeEmployee) };
 };
@@ -264,40 +148,14 @@ export const fetchEmployees = async (branch, { includeResigned = false } = {}) =
 export const fetchScheduleEmployees = (branch, options) => fetchEmployees(branch, options);
 
 /**
- * office-server เวอร์ชันเก่าที่ยังไม่มี action 'login' ตอบ 400 พร้อมข้อความนี้
+ * เข้าสู่ระบบ — ตรวจกับตาราง hr_user ใน SQL (office-server/schedule.js login())
  *
- * 400 ปกติแปลว่า "เซิร์ฟเวอร์ตอบชัดแล้วว่าทำไม่ได้" ซึ่งไม่ควรถามชีทซ้ำ
- * แต่กรณีนี้คนละเรื่อง — มันแปลว่าเครื่องที่ออฟฟิศยังไม่ได้อัปเดตโค้ด ไม่ใช่ว่ารหัสผิด
- * ถ้าไม่แยกออก การ deploy หน้าเว็บก่อนอัปเดตเครื่องออฟฟิศจะทำให้ทุกสาขาล็อกอินไม่ได้พร้อมกัน
- * แยกไว้แล้วจึง deploy สองฝั่งลำดับไหนก่อนก็ได้
+ * ไม่มีทางถอยไปชีท User แล้ว: บัญชีสาขาจัดการที่เว็บ office เมนู HR > login สาขา
+ * office-server ล่ม = ล็อกอินไม่ได้ ซึ่งก็ไม่ต่างจากเดิม เพราะทุกหน้าหลังล็อกอินวิ่งไป office-server หมดแล้ว
+ * ลองซ้ำให้ 1 รอบเผื่อเน็ตสะดุด (login เขียน last_login_at แต่ยิงซ้ำไม่เสียหาย)
  */
-const isUnknownAction = (err) => /ไม่รู้จักคำสั่ง/.test(err?.message || '');
-
-/**
- * เข้าสู่ระบบ — ตรวจกับตาราง hr_user ใน SQL เป็นหลัก
- *
- * ห้ามเรียก apiCall('login') ตรงๆ ให้ใช้ฟังก์ชันนี้เสมอ เพราะมีทางถอยที่หน้าเว็บต้องมี
- *
- * ทำไมต้องมีทางถอย: ทุก action อื่นถ้า office-server ล่มก็แค่หน้านั้นใช้ไม่ได้
- * แต่ถ้า "ล็อกอิน" ล่มด้วยคือเข้าระบบไม่ได้เลยสักหน้า รวมถึงหน้าที่ยังวิ่งไปชีทและยังทำงานได้ปกติ
- * (หน้ารายชื่อพนักงาน หน้ารับของ หน้าใบเบิก) จึงต้องยอมเสียเวลาอีกรอบเพื่อไม่ให้เกิดกรณีนั้น
- *
- * แยกให้ชัดว่าล้มเพราะอะไร
- *   kind 'server' = SQL ตอบชัดว่ารหัสไม่ถูก/บัญชีถูกปิด -> จบตรงนี้ ไม่ต้องถามชีทซ้ำ
- *                   (ฝั่ง office-server ถามชีทให้แล้วก่อนจะตอบแบบนี้ — ดู login() ใน schedule.js)
- *   kind 'network' = ต่อ office-server ไม่ได้/ตอบ 5xx -> ยังไม่รู้ว่ารหัสถูกไหม ไปถามชีทเอง
- */
-export const loginUser = async (username, password) => {
-  try {
-    return await apiCall('login', { username, password }, { via: 'sql', retries: 1 });
-  } catch (err) {
-    if (err.kind === 'server' && !isUnknownAction(err)) throw err;
-    console.warn('ล็อกอินผ่าน SQL ไม่สำเร็จ จะลองผ่านชีทแทน:', err?.message || err);
-    return await apiCall('login', { username, password }, { via: 'sheet' });
-  }
-};
-
-export const isSqlBackedAction = (action) => SQL_ACTIONS.has(action);
+export const loginUser = (username, password) =>
+  apiCall('login', { username, password }, { retries: 1 });
 
 // ---------------------------------------------------------------------------
 // ผู้ใช้ที่ล็อกอินไว้ตั้งแต่แรก — ฝั่ง SQL ไม่มีการล็อกอินซ้อนอีกชั้น
@@ -378,23 +236,17 @@ const pump = () => {
 const acquire = () => new Promise((resolve) => { waiting.push(resolve); pump(); });
 const release = () => { active--; pump(); };
 
-const requestOnce = async (action, payload, timeoutMs, via) => {
+const requestOnce = async (action, payload, timeoutMs) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  // via บังคับเส้นทางได้ ('sql' หรือ 'sheet') ไม่ใส่ = ตัดสินจาก SQL_ACTIONS ตามปกติ
-  // จำเป็นเพราะ fetchScheduleEmployees() ต้องอ่านทั้งสองทางในคำสั่งเดียวกัน
-  const toSql = via ? via === 'sql' : SQL_ACTIONS.has(action);
 
   let response;
   try {
-    response = await fetch(toSql ? SQL_ENDPOINT : SCRIPT_URL, {
+    response = await fetch(SQL_ENDPOINT, {
       method: 'POST',
-      // Apps Script: ไม่ใส่ Content-Type ตั้งใจ ให้เป็น text/plain เบราว์เซอร์จะได้ไม่ยิง preflight (GAS ไม่รองรับ)
-      // /api/schedule: เป็น origin เดียวกัน ไม่มี preflight อยู่แล้ว จึงส่ง JSON ตรงๆ ให้ Vercel parse body ให้เลย
-      headers: toSql ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { 'Content-Type': 'application/json' },
       // _user = คนที่ล็อกอินไว้ตั้งแต่แรก แนบไปให้ฝั่ง SQL เอง จะได้ไม่ต้องล็อกอินซ้อนอีกชั้น
-      body: JSON.stringify(toSql ? { action, ...payload, _user: sessionUser() } : { action, ...payload }),
-      redirect: 'follow', // GAS ตอบ 302 ไป script.googleusercontent.com เสมอ
+      body: JSON.stringify({ action, ...payload, _user: sessionUser() }),
       signal: controller.signal,
     });
   } catch (err) {
@@ -406,9 +258,9 @@ const requestOnce = async (action, payload, timeoutMs, via) => {
     clearTimeout(timer);
   }
 
-  if (toSql) checkBuild(response);
+  checkBuild(response);
 
-  // อ่านเป็น text ก่อน เพราะเวลา GAS ล่ม/ติดลิมิต มันตอบเป็นหน้า HTML ไม่ใช่ JSON
+  // อ่านเป็น text ก่อน เพราะเวลา proxy/เซิร์ฟเวอร์ล่ม มันตอบเป็นหน้า HTML ไม่ใช่ JSON
   let text;
   try {
     text = await response.text();
@@ -427,7 +279,7 @@ const requestOnce = async (action, payload, timeoutMs, via) => {
     if (response.status === 429 || /too many|quota|exceeded|overloaded/i.test(text)) {
       throw new ApiError('มีการเรียกใช้งานพร้อมกันมากเกินไป ระบบจะลองใหม่ให้อัตโนมัติ', 'network');
     }
-    throw new ApiError(`เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ${response.status}) — Google Apps Script อาจล่มหรือถูกจำกัดชั่วคราว`, 'network');
+    throw new ApiError(`เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ${response.status}) — office-server อาจล่มหรือกำลังรีสตาร์ต`, 'network');
   }
 
   if (!response.ok) {
@@ -447,17 +299,13 @@ const requestOnce = async (action, payload, timeoutMs, via) => {
 };
 
 /**
- * เรียก Google Apps Script
+ * เรียก office-server ผ่าน /api/schedule
  * @param {string} action ชื่อคำสั่ง
  * @param {object} payload ข้อมูลที่ส่งไปด้วย
  * @param {{ retries?: number, timeoutMs?: number }} [options]
  *        retries — จำนวนครั้งที่ลองใหม่ (ค่าเริ่มต้น: คำสั่งอ่าน = 3, คำสั่งบันทึก = 0)
  */
 export const apiCall = async (action, payload, options = {}) => {
-  if (SCRIPT_URL === "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL" || SCRIPT_URL === "") {
-    throw new ApiError("กรุณาตั้งค่า SCRIPT_URL ในไฟล์ src/services/api.js ก่อนใช้งาน", 'server');
-  }
-
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   const retries = options.retries ?? (READ_ONLY_ACTION.test(action) ? RETRY_DELAYS.length : 0);
 
@@ -469,7 +317,7 @@ export const apiCall = async (action, payload, options = {}) => {
         // ตัด timeout ของรอบนี้ไม่ให้ล้ำ deadline รวม — เดิมทุกรอบใช้ 30 วิเต็มโดยไม่สนเวลาที่ใช้ไปแล้ว
         // ทำให้ 3 รอบรวมกันเป็น ~93 วิ ทั้งที่ตั้ง deadline ไว้ 70 วิ (ผู้ใช้นั่งรอค้างเกินจริงเกือบครึ่งนาที)
         const remaining = deadline - Date.now();
-        const result = await requestOnce(action, payload, Math.min(timeoutMs, remaining), options.via);
+        const result = await requestOnce(action, payload, Math.min(timeoutMs, remaining));
         return result;
       } catch (err) {
         // เซิร์ฟเวอร์ตอบมาแล้วว่าทำไม่ได้ (เช่น รหัสผ่านผิด, ไม่พบข้อมูล) — ลองใหม่ก็ได้ผลเดิม

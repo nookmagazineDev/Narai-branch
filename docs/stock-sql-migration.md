@@ -226,8 +226,8 @@ node scripts/test-stock.mjs --branch=crm
 | `savePlanOrderLog` | สำเนาใบสั่งลงชีท `plan` ไว้ดู (ตัวจริงอยู่ POS) | เลิกแล้ว ไม่มีใครใช้ชีท |
 | `getBranches` | รายชื่อสาขา — `dbo.hr_branch` | ย้ายแล้ว |
 
-หลังย้ายชุดนี้ แอปสาขาเหลือเรียก Apps Script ทางเดียว คือทางสำรองตอนล็อกอิน (`loginUser()` ใน
-`src/services/api.js` และ `SHEET_LOGIN_URL` ใน office-server/schedule.js) — ปิดได้เมื่อทุกคนล็อกอินผ่าน SQL ครบแล้ว
+ทางสำรองตอนล็อกอินที่ถามชีท User ก็ตัดออกแล้ว — **แอปสาขาไม่เรียก Apps Script อีกเลย**
+(บัญชีผู้ใช้จัดการที่เว็บ office เมนู HR > login สาขา) `apps-script.js` เหลือไว้เป็นประวัติเท่านั้น ไม่ต้อง deploy
 
 ## เปิดใช้จริงอย่างไร (ทำตามลำดับนี้)
 
