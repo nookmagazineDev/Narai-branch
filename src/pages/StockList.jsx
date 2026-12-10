@@ -1790,7 +1790,7 @@ export default function StockList() {
     const branchName = order.branchName || effectiveBranch;
     const key = orderStatusKey(order, branchName);
     if (cancelledOrderKeys.has(key)) return;
-    if (!window.confirm(`ยืนยันยกเลิกใบเบิกเลขที่ ${order.no} (สาขา ${branchName})?\nระบบจะบันทึกการยกเลิกไว้ให้ทีมที่เกี่ยวข้องไปดำเนินการต่อ ไม่ได้ลบข้อมูลใบสั่งจริงออกจากระบบ POS`)) return;
+    if (!window.confirm(`ยืนยันยกเลิกใบเบิกเลขที่ ${order.no} (สาขา ${branchName})?\nระบบจะบันทึกการยกเลิกไว้ให้ทีมที่เกี่ยวข้องไปดำเนินการต่อ ไม่ได้ลบข้อมูลใบสั่งจริงออกจากระบบ POS\nใบที่ยกเลิกจะไม่ถูกนับในหน้า แพลนสินค้า ของ office`)) return;
     setCancellingKey(key);
     try {
       const res = await apiCall('cancelPendingOrder', {

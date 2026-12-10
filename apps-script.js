@@ -1447,6 +1447,35 @@ function doPost(e) {
       response.status = 'success';
       response.message = 'บันทึกยกเลิกใบเบิกเลขที่ ' + cpoOrderNo + ' เรียบร้อยแล้ว';
 
+    } else if (action === 'getCancelledOrders') {
+      // รายการใบเบิกที่สาขากดยกเลิกทั้งหมด (ชีท "ยกเลิกใบเบิก" gid=1431574396) แบบครบทุกช่อง
+      // คนเรียก: เว็บ office หน้า จัดซื้อ › แพลนสินค้า (naraipizzeria: pages/api/plan-cancelled.js)
+      // ใช้ตัดใบที่ยกเลิกออกจากยอดแพลน เพราะใบสั่งจริงใน POS ไม่ได้ถูกลบ
+      // ใช้ getDisplayValues ให้วันที่/เวลาออกมาเป็นข้อความตามที่เห็นในชีท ไม่โดนแปลงเป็น UTC
+      var gcoSs = SpreadsheetApp.openById('1bxohT8wK4ySAJgqGHEg9JHp0KJJKG7SVUEhJksBgBSI');
+      var gcoSheet = null;
+      var gcoAll = gcoSs.getSheets();
+      for (var gcoi = 0; gcoi < gcoAll.length; gcoi++) {
+        if (gcoAll[gcoi].getSheetId() === 1431574396) { gcoSheet = gcoAll[gcoi]; break; }
+      }
+      if (!gcoSheet) throw new Error('ไม่พบชีท ยกเลิกใบเบิก (gid=1431574396)');
+
+      var gcoList = [];
+      if (gcoSheet.getLastRow() > 1) {
+        // A=วันที่สั่ง B=สาขา C=เลขที่ใบเบิก D=วันที่รับ E=จำนวนรายการ F=ผู้บันทึก G=เวลาที่ยกเลิก
+        var gcoVals = gcoSheet.getRange(2, 1, gcoSheet.getLastRow() - 1, 7).getDisplayValues();
+        for (var gcov = 0; gcov < gcoVals.length; gcov++) {
+          var gr = gcoVals[gcov];
+          if (!String(gr[1] || '').trim() || !String(gr[2] || '').trim()) continue;
+          gcoList.push({
+            orderDate: gr[0], branch: String(gr[1]).trim(), orderNo: String(gr[2]).trim(),
+            deldate: gr[3], itemCount: gr[4], recorder: gr[5], cancelledAt: gr[6]
+          });
+        }
+      }
+      response.status = 'success';
+      response.data = gcoList;
+
     } else if (action === 'getPendingOrderStatus') {
       // เช็คสถานะพิเศษของใบเบิกค้าง 4 อย่าง จาก 4 ชีทในไฟล์เดียวกัน:
       //   pulled    = ดึงข้อมูลใบเบิก (ทีมอื่นดึงข้อมูลไปแล้ว)
