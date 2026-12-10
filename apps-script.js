@@ -198,9 +198,9 @@ function doPost(e) {
       deleteBranchPercentage: 1,
       // กรอกรายจ่ายย้ายไป SQL (dbo.stock_sup_cost) — ดู office-server/supcost.js
       saveSupCost: 1, getSupCost: 1,
-      // ยกเลิกใบเบิกค้างย้ายไป SQL (dbo.store_cancelled_doc) — ดู office-server/storework.js
-      // ชีท "ยกเลิกใบเบิก" เหลือไว้เป็นของเก่าให้อ่าน (getPendingOrderStatus / getCancelledOrders)
-      cancelPendingOrder: 1
+      // ใบเบิกค้าง (สถานะ + ปุ่มยกเลิก) ย้ายไป SQL — ดู office-server/storework.js
+      // ชีท "ยกเลิกใบเบิก" เหลือไว้เป็นของเก่าให้เว็บ office อ่าน (getCancelledOrders)
+      cancelPendingOrder: 1, getPendingOrderStatus: 1
     };
     if (MOVED_TO_SQL[action]) {
       return ContentService.createTextOutput(JSON.stringify({

@@ -201,8 +201,9 @@ node scripts/test-stock.mjs --branch=crm
 เป็นเคสเดียวกับตอนเปิด `getScheduleEmployees` เร็วเกินไปจนหน้านับสต๊อกดรอปดาวน์ว่างทั้งหน้า
 
 **ชีทใบสั่ง/ใบเบิกที่รอส่ง** (`1bxohT8wK4ySAJgqGHEg9JHp0KJJKG7SVUEhJksBgBSI`) ผูกกับ POS
-ต้องยืนยันก่อนว่ามีระบบอื่นนอกรีโปนี้อ่านอยู่หรือเปล่า ถึงจะย้าย `savePlanOrderLog` /
-`getPendingOrderStatus` / `cancelPendingOrder` ได้
+`getPendingOrderStatus` / `cancelPendingOrder` ย้ายไป SQL แล้ว (storefct โหมด `STORE_SOURCE=sql` ไม่เขียนชีทแล้ว
+สถานะที่อ่านจากชีทจึงค้าง) แท็บ `ยกเลิกใบเบิก` เหลือไว้ให้เว็บ office อ่านของเก่า (Apps Script `getCancelledOrders`)
+ส่วน `savePlanOrderLog` ยังต้องยืนยันก่อนว่ามีระบบอื่นนอกรีโปนี้อ่านชีท `plan` อยู่หรือเปล่า
 
 ## action ที่เหลือของหน้านับสต๊อก
 
@@ -219,7 +220,9 @@ node scripts/test-stock.mjs --branch=crm
 | `getStockCountRows` / `getMonthEndRows` | แถวดิบให้ `/api/stockcount` คิดมูลค่าสต๊อก | 4 (เสร็จแล้ว) |
 | `getItemPrices` | รายการสินค้า+ราคาของสาขา ให้หน้ากรอกรายจ่าย (`/api/stockcount?prices=1&branch=`) แทนการอ่านชีท 8.2 | 4 (เสร็จแล้ว) |
 | `getItemRegistry` | ทะเบียนรวมทุกสาขา — ใช้ตีราคามูลค่าสต๊อก และเป็นทางถอยของ `?prices=1&codes=` เมื่อทะเบียนของสาขาไม่ได้ระบุรายการคงที่ของหน้ากรอกรายจ่ายไว้ | 4 (เสร็จแล้ว) |
-| `savePlanOrderLog` / `getPendingOrderStatus` / `cancelPendingOrder` / `getGoodsToReceive` / `saveGoodsReceived` / `confirmReceivedItem` | ชีทงานร่วมกับทีมสโตร์ | ยังไม่ย้าย |
+| `getGoodsToReceive` / `saveGoodsReceived` / `confirmReceivedItem` | หน้ารับสินค้า | ย้ายแล้ว (ดู receive-goods-sql.md) |
+| `getPendingOrderStatus` / `cancelPendingOrder` | สถานะ + ปุ่มยกเลิกของใบเบิกค้าง — อ่าน `store_fetched_log` / `store_fulfillment` / `store_receiving` / `store_cancelled_doc` (office-server/storework.js) | ย้ายแล้ว |
+| `savePlanOrderLog` | สำเนาใบสั่งลงชีท `plan` ไว้ดู (ตัวจริงอยู่ POS) | ยังไม่ย้าย |
 | `getBranches` | รายชื่อสาขา | ย้ายพร้อมกลุ่มหน้าอื่นที่ใช้ร่วมกัน (ดู hr-sql-migration.md) |
 
 ## เปิดใช้จริงอย่างไร (ทำตามลำดับนี้)

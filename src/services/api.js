@@ -136,12 +136,12 @@ const SQL_ACTIONS = new Set([
   'saveGoodsReceived',          // ReceiveGoods
   'confirmReceivedItem',        // ReceiveGoods
 
-  // กลุ่มที่ 3.2 — ยกเลิกใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ → ✕)
-  // เดิม Apps Script จดลงชีท "ยกเลิกใบเบิก" — ตอนนี้เขียน dbo.store_cancelled_doc (office-server/storework.js)
-  // ตารางเดียวกับที่ storefct อ่าน และหน้าแพลนสินค้าของ office ใช้ตัดใบที่ยกเลิกออกจากยอด
-  // getPendingOrderStatus (สถานะจากชีทของทีมสโตร์) ยังอยู่ Apps Script — หน้าเว็บรวมสองชุดเอง
+  // กลุ่มที่ 3.2 — ใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ) ดู office-server/storework.js
+  // เดิม Apps Script อ่าน/เขียน 4 ชีท (ดึงข้อมูลใบเบิก/ยกเลิกใบเบิก/จัดของ/รับของ) — ตอนนี้ใช้ตารางที่ storefct
+  // เขียนอยู่แล้ว (store_fetched_log/store_fulfillment) + store_receiving + store_cancelled_doc
+  // ยกเลิกแล้วหน้าแพลนสินค้าของ office ก็อ่านตารางเดียวกันไปตัดใบออกจากยอด
+  'getPendingOrderStatus',      // StockList
   'cancelPendingOrder',         // StockList
-  'getCancelledOrders',         // StockList
 
   // กลุ่มที่ 3.08 — พนักงาน: ย้ายจาก Google Sheet มา SQL ทั้งหมด (ดู office-server/employee-hr.js)
   // ห้ามถอยไปชีท — ชีทไม่ได้เป็นตัวหลักแล้ว เขียนลงชีทเท่ากับข้อมูลหาย
