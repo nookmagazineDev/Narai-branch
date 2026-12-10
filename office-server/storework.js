@@ -14,7 +14,7 @@
 
 // ฐานข้อมูลคือ InventoryNarai ตัวเดียวกับตารางสต๊อก จึงใช้ stockDb ไม่ใช่ hrDb
 import { sql, stockDb } from './hr-db.js';
-import { branchFor, branchGroup } from './hr-session.js';
+import { branchFor, branchGroup, branchCodes } from './hr-session.js';
 
 const { queryRead, withTransaction } = stockDb;
 // คำสั่งเขียนที่ไม่ต้องอ่านผลลัพธ์ — ใช้ตัวเดียวกับการอ่าน (กติกาเดียวกับ stock.js)
@@ -41,6 +41,13 @@ const normCode = (code) => String(code === null || code === undefined ? '' : cod
 function bangkokNow() {
   const s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }); // 'YYYY-MM-DD HH:mm:ss'
   return { date: s.slice(0, 10), time: s.slice(11, 19) };
+}
+
+/** เลื่อนวันแบบ 'YYYY-MM-DD' */
+function shiftYmd(iso, days) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +187,123 @@ async function approveReceivedEdit(body) {
     throw badRequest('ไม่พบรายการที่ตรงกันในตารางรับของ (เลขที่ใบเบิก + รหัสสินค้า)');
   }
   return { docNo, itemKey, approvedAt: updated[0].approved_at || approvedAt || null };
+}
+
+/** เลขที่ใบเบิกให้อยู่รูปเดียวกัน — ตัด quote/.0 ท้าย/0 นำหน้า (ชีทเก่าเคยเก็บเป็นตัวเลข) */
+const normOrderNo = (v) => str(v).replace(/^'/, '').replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+
+/**
+ * สาขากดยกเลิกใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ → ✕)
+ *
+ * เดิม Apps Script จดลงชีท "ยกเลิกใบเบิก" — ตอนนี้เขียนตาราง dbo.store_cancelled_doc ตรง
+ * ตารางเดียวกับที่ storefct (โกดัง) อ่านอยู่ และหน้าแพลนสินค้าของ office (naraipizzeria) อ่านไปตัดยอด
+ * ใบสั่งจริงใน POS (myfbdata.orderd) ไม่ได้ถูกลบ — ตารางนี้คือ "ธงยกเลิก" อย่างเดียว
+ *
+ * doc_no = "รหัสสาขาตัวใหญ่-เลขที่" เช่น IPR-2258 — รูปเดียวกับที่ storefct ประกอบจากชีทตอน import
+ * กดซ้ำ = ไม่ทับเวลา/คนยกเลิกเดิม (ยกเลิกครั้งแรกคือข้อเท็จจริง)
+ */
+async function cancelPendingOrder(body, session) {
+  // สิทธิ์: สาขาตัวเองเท่านั้น (สิทธิ์ all เลือกได้ทุกสาขา) — branchFor โยน 403 ถ้าขอข้ามสาขา
+  const branch = str(branchFor(session, body.branch)).toUpperCase();
+  const orderNo = normOrderNo(body.orderNo);
+  if (!branch || branch === 'ALL') throw badRequest('ไม่ระบุสาขา');
+  if (!/^\d+$/.test(orderNo)) throw badRequest('เลขที่ใบเบิกไม่ถูกต้อง');
+  const docNo = `${branch}-${orderNo}`;
+  const now = bangkokNow();
+
+  const rows = await runSql(
+    `MERGE dbo.store_cancelled_doc WITH (HOLDLOCK) AS t
+     USING (SELECT @doc_no AS doc_no) AS s ON t.doc_no = s.doc_no
+     WHEN NOT MATCHED THEN INSERT
+       (doc_no, branch, order_date, del_date, item_count, recorder, cancelled_at, source)
+       VALUES (@doc_no, @branch, CONVERT(DATE, @order_date, 23), CONVERT(DATE, @del_date, 23),
+               @item_count, @recorder, CONVERT(DATETIME2(0), @cancelled_at, 120), N'app')
+     OUTPUT $action AS act;`,
+    {
+      doc_no: { type: sql.NVarChar(50), value: docNo },
+      branch: { type: sql.NVarChar(50), value: branch },
+      order_date: { type: sql.NVarChar(10), value: ymd(String(body.orderDate || '').slice(0, 10)) },
+      del_date: { type: sql.NVarChar(10), value: ymd(String(body.deldate || '').slice(0, 10)) },
+      item_count: { type: sql.Int, value: Math.max(0, Math.round(num(body.itemCount))) },
+      recorder: { type: sql.NVarChar(255), value: str(session?.username) || str(body.recorder) || 'Unknown' },
+      cancelled_at: { type: sql.NVarChar(19), value: `${now.date} ${now.time}` },
+    }
+  );
+
+  const already = rows.length === 0;   // MERGE ไม่ได้ INSERT = มีอยู่แล้ว
+  return {
+    docNo,
+    already,
+    message: already
+      ? `ใบเบิกเลขที่ ${orderNo} ถูกยกเลิกไว้แล้ว`
+      : `บันทึกยกเลิกใบเบิกเลขที่ ${orderNo} เรียบร้อยแล้ว`,
+  };
+}
+
+/** ดูย้อนหลังกี่วัน (ตามวันที่ส่ง/วันที่รับ) — ใบเบิกค้างที่หน้าเว็บแสดงเป็นของช่วงใกล้ ๆ อยู่แล้ว */
+const STATUS_LOOKBACK_DAYS = 180;
+
+/**
+ * สถานะของใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ) — แทน Apps Script ที่อ่านจาก 4 ชีท
+ *
+ *   pulled    = โกดังดึงข้อมูลใบเบิกไปแล้ว  (dbo.store_fetched_log — storefct เขียน)
+ *   preparing = โกดังจัดของ/จัดส่งแล้ว     (dbo.store_fulfillment — storefct เขียน)
+ *   received  = สาขากดรับของแล้ว           (dbo.store_receiving — หน้า "รับสินค้า" ของแอปนี้เขียน)
+ *   cancelled = สาขากดยกเลิกใบเบิก         (dbo.store_cancelled_doc — cancelPendingOrder ข้างบน)
+ *
+ * ทำไมต้องย้าย: storefct โหมด STORE_SOURCE=sql เขียนลงตารางอย่างเดียว ไม่เขียนชีทแล้ว
+ * สถานะที่อ่านจากชีทจึงค้าง (ใบที่โกดังจัดแล้วยังขึ้นแค่ "ส่งใบเบิกแล้ว" และยังกดยกเลิกได้)
+ *
+ * คืนรูปเดิมของ Apps Script: { pulled, cancelled, preparing, received } เป็นคีย์ตัวพิมพ์เล็ก
+ *   - doc_no ตามที่เก็บ เช่น "hrs-4889" (บางแถวเก่าเป็นเลขเปล่า "4889" — หน้าเว็บเช็คทั้งสองแบบอยู่แล้ว)
+ *   - "#<outletId>|<เลขที่>" เมื่อแถวมี outlet_id/ord_no — จับคู่ได้แม้รหัสสาขาฝั่งโกดังกับที่ล็อกอินต่างกัน (zjp/sjp)
+ * สาขาทั่วไปได้เฉพาะแถวของกลุ่มสาขาตัวเอง (ดูจากคอลัมน์ branch หรือคำนำหน้า doc_no) สิทธิ์ all ได้ทั้งหมด
+ */
+async function getPendingOrderStatus(body, session) {
+  const since = { type: sql.NVarChar(10), value: shiftYmd(bangkokNow().date, -STATUS_LOOKBACK_DAYS) };
+  const [fetched, fulfilled, received, cancelled] = await Promise.all([
+    queryRead(
+      `SELECT doc_no, branch, outlet_id, ord_no FROM dbo.store_fetched_log
+        WHERE del_date IS NULL OR del_date >= CONVERT(DATE, @since, 23)`, { since }),
+    queryRead(
+      `SELECT DISTINCT doc_no, branch, outlet_id, ord_no FROM dbo.store_fulfillment
+        WHERE del_date IS NULL OR del_date >= CONVERT(DATE, @since, 23)`, { since }),
+    queryRead(
+      `SELECT DISTINCT doc_no, branch FROM dbo.store_receiving
+        WHERE receive_date IS NULL OR receive_date >= CONVERT(DATE, @since, 23)`, { since }),
+    queryRead(`SELECT doc_no, branch FROM dbo.store_cancelled_doc`),
+  ]);
+
+  // คนที่สังกัดหลายสาขา ('SUM, IPR') เห็นครบทุกสาขาที่สังกัด + รหัสพี่น้อง (zjp/sjp)
+  const mine = session && !session.isAll
+    ? new Set(branchCodes(session.branch).flatMap((c) => branchGroup(c)))
+    : null;
+  const visible = (r) => {
+    if (!mine) return true;
+    if (mine.has(str(r.branch).toLowerCase())) return true;
+    const doc = str(r.doc_no).toLowerCase();
+    const i = doc.lastIndexOf('-');
+    return i > 0 && mine.has(doc.slice(0, i));
+  };
+  const keysOf = (rows) => {
+    const out = new Set();
+    for (const r of rows) {
+      if (!visible(r)) continue;
+      const doc = str(r.doc_no).toLowerCase();
+      if (doc) out.add(doc);
+      if (r.outlet_id !== null && r.outlet_id !== undefined && r.ord_no !== null && r.ord_no !== undefined) {
+        out.add(`#${r.outlet_id}|${r.ord_no}`);
+      }
+    }
+    return [...out];
+  };
+
+  return {
+    pulled: keysOf(fetched),
+    preparing: keysOf(fulfilled),
+    received: keysOf(received),
+    cancelled: keysOf(cancelled),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +747,9 @@ export const STORE_WORK_ACTIONS = {
   getStoreReceivingDetail,
   getStorePendingEditApprovals,
   importStoreRows,
+  // แอปสาขา: ใบเบิกค้าง — สถานะ + ปุ่มยกเลิก (เดิมอยู่ Apps Script อ่าน/เขียนชีท)
+  cancelPendingOrder,
+  getPendingOrderStatus,
 };
 
 /** action ที่อ่านอย่างเดียว — ปลอดภัยที่จะลองใหม่เมื่อเน็ตสะดุด (ดู READ_ONLY ใน api/schedule.js) */
@@ -634,4 +761,5 @@ export const STORE_WORK_READ_ONLY = [
   'getStoreFulfillmentDetail',
   'getStoreReceivingDetail',
   'getStorePendingEditApprovals',
+  'getPendingOrderStatus',
 ];

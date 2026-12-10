@@ -1717,8 +1717,8 @@ export default function StockList() {
     } catch (e) { /* ไม่เป็นไร กดดูเองได้ */ }
   };
 
-  // เช็คสถานะพิเศษของใบเบิกค้าง — "ดึงข้อมูลแล้ว"/"ยกเลิกแล้ว" (ชีทของเราเอง คีย์ "สาขา-เลขที่" ชัดเจน)
-  // และ "กำลังจัดส่ง"/"รับของสำเร็จ" (ชีท จัดของ/รับของ ของทีมอื่น บางแถวไม่มีสาขานำหน้า จึงต้องเช็คทั้งแบบมี/ไม่มีสาขาด้วย)
+  // สถานะพิเศษของใบเบิกค้าง — "ดึงข้อมูลแล้ว"/"กำลังจัดส่ง" (โกดังบันทึกผ่าน storefct) "รับของสำเร็จ" "ยกเลิกแล้ว"
+  // อ่านจากตาราง SQL ชุดเดียวกับที่ storefct ใช้ (office-server/storework.js getPendingOrderStatus)
   const loadPendingOrderStatus = async () => {
     try {
       const res = await apiCall('getPendingOrderStatus', {});
@@ -1728,13 +1728,16 @@ export default function StockList() {
         setPreparingOrderKeys(new Set(res.data?.preparing || []));
         setReceivedOrderKeys(new Set(res.data?.received || []));
       }
-    } catch (e) { /* เช็คสถานะพิเศษไม่ได้ก็ไม่เป็นไร แสดงแค่ "รอรับของ" ตามปกติ */ }
+    } catch (e) { /* เช็คสถานะพิเศษไม่ได้ก็ไม่เป็นไร แสดงแค่ "ส่งใบเบิกแล้ว" ตามปกติ */ }
   };
   const orderStatusKey = (order, branchOverride) => `${(order.branchName || branchOverride || '').toLowerCase()}-${order.no}`;
   // จัดของ/รับของ บางแถวเก็บแค่เลขที่ใบเบิกเปล่าๆ ไม่มีสาขานำหน้า (ข้อมูลจากทีมอื่น ไม่ได้มาตรฐานเดียวกันทั้งหมด)
   // เช็คทั้ง "สาขา-เลขที่" และเลขที่เปล่าๆ กันพลาด
   const matchesOrderKey = (set, order, branchOverride) => {
     if (set.has(orderStatusKey(order, branchOverride))) return true;
+    // แถวที่โกดังบันทึกพร้อมรหัสร้าน POS — จับคู่ได้แม้รหัสสาขาสองฝั่งไม่ตรงกัน (zjp/sjp)
+    const outletId = order.outletId || user?.outletId;
+    if (outletId && set.has(`#${outletId}|${Number(order.no)}`)) return true;
     return set.has(String(order.no).toLowerCase());
   };
 
@@ -1790,7 +1793,7 @@ export default function StockList() {
     const branchName = order.branchName || effectiveBranch;
     const key = orderStatusKey(order, branchName);
     if (cancelledOrderKeys.has(key)) return;
-    if (!window.confirm(`ยืนยันยกเลิกใบเบิกเลขที่ ${order.no} (สาขา ${branchName})?\nระบบจะบันทึกการยกเลิกไว้ให้ทีมที่เกี่ยวข้องไปดำเนินการต่อ ไม่ได้ลบข้อมูลใบสั่งจริงออกจากระบบ POS`)) return;
+    if (!window.confirm(`ยืนยันยกเลิกใบเบิกเลขที่ ${order.no} (สาขา ${branchName})?\nระบบจะบันทึกการยกเลิกไว้ให้ทีมที่เกี่ยวข้องไปดำเนินการต่อ ไม่ได้ลบข้อมูลใบสั่งจริงออกจากระบบ POS\nใบที่ยกเลิกจะไม่ถูกนับในหน้า แพลนสินค้า ของ office`)) return;
     setCancellingKey(key);
     try {
       const res = await apiCall('cancelPendingOrder', {
@@ -3373,7 +3376,7 @@ export default function StockList() {
                       const isCancelled = cancelledOrderKeys.has(statusKey);
                       const isReceived = matchesOrderKey(receivedOrderKeys, order, effectiveBranch);
                       const isPreparing = matchesOrderKey(preparingOrderKeys, order, effectiveBranch);
-                      const isPulled = pulledOrderKeys.has(statusKey);
+                      const isPulled = matchesOrderKey(pulledOrderKeys, order, effectiveBranch);
                       // ลำดับความสำคัญ: ยกเลิก > รับของสำเร็จ > กำลังจัดส่ง > ดึงข้อมูลแล้ว > ส่งใบเบิกแล้ว (ขั้นแรก)
                       const rawStatus = order.status || order.Status || order.Ord_Status || '';
                       const status = isCancelled ? 'ยกเลิกแล้ว'
