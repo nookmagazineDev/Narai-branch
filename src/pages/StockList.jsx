@@ -1674,20 +1674,9 @@ export default function StockList() {
         });
         const data = await res.json();
         if (data.status === 'success') {
+          // เดิมคัดลอกใบสั่งไปเก็บในชีท "plan" ด้วย (savePlanOrderLog) — เลิกแล้ว ไม่มีใครใช้ชีทนั้น
+          // ใบสั่งตัวจริงอยู่ใน POS MySQL ที่ /api/insert_order บันทึกไปแล้ว
           results.push({ deldate: date, ok: true, no: data.orderNo, count: data.count });
-          // บันทึกสำเนาลงชีท "plan" ด้วย — ไม่บล็อกผลลัพธ์หลักถ้าเขียนชีทไม่สำเร็จ (SQL คือตัวจริงที่บันทึกไปแล้ว)
-          try {
-            await apiCall('savePlanOrderLog', {
-              branch: effectiveBranch,
-              outletId,
-              orderNo: data.orderNo,
-              deldate: date,
-              requester: user?.username || '',
-              items: rows.map(r => ({ itemId: r.itemId, itemCode: r.itemCode, itemName: r.itemName, qty: r.qty, unit: r.unit, price: r.price })),
-            });
-          } catch (logErr) {
-            console.error('บันทึกชีท plan ไม่สำเร็จ:', logErr);
-          }
         } else {
           results.push({ deldate: date, ok: false, message: data.message, missing: data.missing });
         }

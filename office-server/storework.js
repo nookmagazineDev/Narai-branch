@@ -15,6 +15,7 @@
 // ฐานข้อมูลคือ InventoryNarai ตัวเดียวกับตารางสต๊อก จึงใช้ stockDb ไม่ใช่ hrDb
 import { sql, stockDb } from './hr-db.js';
 import { branchFor, branchGroup, branchCodes } from './hr-session.js';
+import { saveImageFile } from './employee-hr.js';
 
 const { queryRead, withTransaction } = stockDb;
 // คำสั่งเขียนที่ไม่ต้องอ่านผลลัพธ์ — ใช้ตัวเดียวกับการอ่าน (กติกาเดียวกับ stock.js)
@@ -556,11 +557,39 @@ function upsertReceivingRow(run, common, it) {
  * บันทึกผลรับของทั้งใบ
  *
  * ต่างจาก Apps Script เดิมตรงเดียว: รับ `photoUrl` ที่อัปโหลดเสร็จแล้ว ไม่ใช่ `photoBase64`
- * เครื่องนี้ไม่มีสิทธิ์เขียน Google Drive รูปจึงยังขึ้น Drive เหมือนเดิมผ่าน Apps Script
- * (action uploadReceivePhotos) แล้วหน้าเว็บค่อยส่ง URL มาที่นี่
+ * หน้าเว็บอัปรูปก่อนด้วย uploadReceivePhotos (ด้านล่าง) แล้วค่อยส่งลิงก์มาที่นี่
+ * แถวเก่าก่อนย้ายเป็นลิงก์ Google Drive — ยังเปิดได้ตามเดิม ไม่ต้องย้าย
  *
  * เช็คซ้ำฝั่งเซิร์ฟเวอร์ว่ารายการ "แก้ไข" มีหมายเหตุและรูปครบ — กัน validation ฝั่งเว็บถูกข้าม
  */
+/**
+ * อัปรูปหลักฐานของแถวที่ "แก้ไข" จำนวน — เก็บบนเครื่องนี้ (โฟลเดอร์ receive ของ EMPLOYEE_FILE_DIR)
+ * เดิมขึ้น Google Drive ผ่าน Apps Script
+ *
+ * รับ:  { branch, items: [{ key, code, orderNo, photoBase64, photoMimeType }] }
+ * คืน:  { urls: { key: 'file:receive/xxx.jpg' } } — หน้าเว็บแปลงเป็นลิงก์เต็มก่อนบันทึก
+ * รูปไหนอัปไม่ได้ ช่องของรูปนั้นเป็นข้อความ error (เหมือนของเดิม) ไม่ทำให้รูปอื่นล้มตาม
+ */
+async function uploadReceivePhotos(body, session) {
+  const branch = str(branchFor(session, body.branch || session?.branch)).toUpperCase() || 'X';
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (items.length === 0) throw badRequest('ไม่มีรูปที่จะอัปโหลด');
+  if (items.length > 50) throw badRequest('อัปรูปได้ครั้งละไม่เกิน 50 รูป');
+
+  const urls = {};
+  for (const it of items) {
+    if (!str(it.photoBase64)) continue;
+    const key = String(it.key ?? '');
+    try {
+      const name = [branch, str(it.orderNo) || 'order', str(it.code) || 'item'].join('_');
+      urls[key] = await saveImageFile('receive', name, it.photoBase64, it.photoMimeType);
+    } catch (err) {
+      urls[key] = `อัปโหลดรูปไม่สำเร็จ: ${err?.message || err}`;
+    }
+  }
+  return { urls };
+}
+
 async function saveGoodsReceived(body, session) {
   const branch = str(branchFor(session, body.branch));
   const docNo = str(body.orderNo);
@@ -750,6 +779,8 @@ export const STORE_WORK_ACTIONS = {
   // แอปสาขา: ใบเบิกค้าง — สถานะ + ปุ่มยกเลิก (เดิมอยู่ Apps Script อ่าน/เขียนชีท)
   cancelPendingOrder,
   getPendingOrderStatus,
+  // แอปสาขา: รูปหลักฐานหน้ารับสินค้า (เดิมขึ้น Google Drive ผ่าน Apps Script)
+  uploadReceivePhotos,
 };
 
 /** action ที่อ่านอย่างเดียว — ปลอดภัยที่จะลองใหม่เมื่อเน็ตสะดุด (ดู READ_ONLY ใน api/schedule.js) */

@@ -93,7 +93,7 @@ const upstreamHost = () => {
 
 async function sendEmployeePhoto(req, res) {
   const path = String(req.query.file || '');
-  if (!/^photos\/[^/\\]+$/.test(path) || path.includes('..')) {
+  if (!/^(photos|receive)\/[^/\\]+$/.test(path) || path.includes('..')) {
     return res.status(400).json({ status: 'error', message: 'path ไม่ถูกต้อง' });
   }
   const headers = {};
@@ -126,8 +126,9 @@ export default async function handler(req, res) {
   // บอกเป็น header ไว้ตรงนี้ จะได้ตอบได้จากภายนอกโดยไม่ต้องเปิดหน้า Settings
   // เอาเฉพาะ host ไม่ใส่ path/token
   res.setHeader('x-upstream', upstreamHost());
-  // รูปพนักงานที่เก็บบนเครื่องออฟฟิศ: GET /api/schedule?file=photos/xxx.jpg (ดู office-server/employee-hr.js)
-  // เปิดให้เฉพาะโฟลเดอร์ photos — ไฟล์แนบเอกสาร (attachments) เป็นข้อมูลส่วนตัว ดูได้ที่เว็บออฟฟิศเท่านั้น
+  // รูปที่เก็บบนเครื่องออฟฟิศ: GET /api/schedule?file=photos/xxx.jpg (ดู office-server/employee-hr.js)
+  // เปิดให้เฉพาะโฟลเดอร์ photos (รูปพนักงาน) กับ receive (รูปหลักฐานหน้ารับสินค้า — แอปคลังเปิดลิงก์นี้ด้วย)
+  // ไฟล์แนบเอกสาร (attachments) เป็นข้อมูลส่วนตัว ดูได้ที่เว็บออฟฟิศเท่านั้น
   // อยู่ในไฟล์นี้แทนไฟล์ใหม่เพราะ Vercel Hobby จำกัด serverless function ไว้ 12 ตัว (เต็มแล้ว)
   if (req.method === 'GET' && req.query?.file) return sendEmployeePhoto(req, res);
   if (req.method !== 'POST') {

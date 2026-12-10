@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { apiCall, errMessage } from '../services/api';
+import { apiCall, errMessage, fileHref } from '../services/api';
 import { PackageCheck, Loader2, AlertCircle, AlertTriangle, Save, ChevronLeft, CheckCircle2, Pencil, Camera, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -163,8 +163,8 @@ export default function ReceiveGoods() {
 
     setIsSaving(true);
     try {
-      // รูปขึ้น Google Drive ก่อน แล้วค่อยส่ง URL ไปกับแถว — ตัวแถวอยู่บน SQL Server แล้ว
-      // (dbo.store_receiving) ซึ่งเขียน Drive ไม่ได้ ส่วนการอัปโหลดยังเป็น Apps Script เหมือนเดิม
+      // อัปรูปขึ้นเครื่อง office-server ก่อน แล้วค่อยส่งลิงก์ไปกับแถว (dbo.store_receiving)
+      // เก็บเป็นลิงก์เต็มมีโดเมน เพราะแอปคลังเปิดลิงก์นี้จากเว็บของตัวเอง
       // อัปโหลดล้มเหลว = ไม่บันทึกอะไรเลย ดีกว่าบันทึกแถว "แก้ไข" ที่ไม่มีหลักฐานแนบ
       const toUpload = rowsToSave
         .filter(({ it, idx }) => rowStatus(it, idx) === 'แก้ไข' && photoMap[idx])
@@ -178,8 +178,11 @@ export default function ReceiveGoods() {
 
       let photoUrls = {};
       if (toUpload.length > 0) {
-        const up = await apiCall('uploadReceivePhotos', { items: toUpload });
-        photoUrls = up?.data?.urls || {};
+        const up = await apiCall('uploadReceivePhotos', { branch, items: toUpload });
+        const raw = up?.data?.urls || {};
+        const failed = Object.values(raw).find((u) => !String(u).startsWith('file:'));
+        if (failed) throw new Error(String(failed));
+        photoUrls = Object.fromEntries(Object.entries(raw).map(([k, u]) => [k, fileHref(u)]));
       }
 
       const payloadItems = rowsToSave.map(({ it, idx }) => {
