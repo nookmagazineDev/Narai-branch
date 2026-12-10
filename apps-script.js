@@ -197,7 +197,10 @@ function doPost(e) {
       saveAvgPerHead: 1, saveBranchPercentagesBulk: 1, saveBranchPercentage: 1,
       deleteBranchPercentage: 1,
       // กรอกรายจ่ายย้ายไป SQL (dbo.stock_sup_cost) — ดู office-server/supcost.js
-      saveSupCost: 1, getSupCost: 1
+      saveSupCost: 1, getSupCost: 1,
+      // ยกเลิกใบเบิกค้างย้ายไป SQL (dbo.store_cancelled_doc) — ดู office-server/storework.js
+      // ชีท "ยกเลิกใบเบิก" เหลือไว้เป็นของเก่าให้อ่าน (getPendingOrderStatus / getCancelledOrders)
+      cancelPendingOrder: 1
     };
     if (MOVED_TO_SQL[action]) {
       return ContentService.createTextOutput(JSON.stringify({
@@ -1448,9 +1451,10 @@ function doPost(e) {
       response.message = 'บันทึกยกเลิกใบเบิกเลขที่ ' + cpoOrderNo + ' เรียบร้อยแล้ว';
 
     } else if (action === 'getCancelledOrders') {
-      // รายการใบเบิกที่สาขากดยกเลิกทั้งหมด (ชีท "ยกเลิกใบเบิก" gid=1431574396) แบบครบทุกช่อง
-      // คนเรียก: เว็บ office หน้า จัดซื้อ › แพลนสินค้า (naraipizzeria: pages/api/plan-cancelled.js)
-      // ใช้ตัดใบที่ยกเลิกออกจากยอดแพลน เพราะใบสั่งจริงใน POS ไม่ได้ถูกลบ
+      // ใบเบิกที่ยกเลิกไว้ในชีท "ยกเลิกใบเบิก" (gid=1431574396) — ของเก่าก่อนย้ายไป SQL แบบครบทุกช่อง
+      // ตัวหลักตอนนี้คือ dbo.store_cancelled_doc (แอปสาขาเรียก getCancelledOrders ชื่อเดียวกันแต่วิ่งไป SQL)
+      // คนเรียกตัวนี้: เว็บ office หน้า จัดซื้อ › แพลนสินค้า (naraipizzeria: pages/api/plan-cancelled.js)
+      // อ่านไปรวมกับ SQL จนกว่าจะ import ชีทเข้าตารางครบ
       // ใช้ getDisplayValues ให้วันที่/เวลาออกมาเป็นข้อความตามที่เห็นในชีท ไม่โดนแปลงเป็น UTC
       var gcoSs = SpreadsheetApp.openById('1bxohT8wK4ySAJgqGHEg9JHp0KJJKG7SVUEhJksBgBSI');
       var gcoSheet = null;

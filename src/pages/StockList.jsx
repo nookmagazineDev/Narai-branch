@@ -1719,16 +1719,24 @@ export default function StockList() {
 
   // เช็คสถานะพิเศษของใบเบิกค้าง — "ดึงข้อมูลแล้ว"/"ยกเลิกแล้ว" (ชีทของเราเอง คีย์ "สาขา-เลขที่" ชัดเจน)
   // และ "กำลังจัดส่ง"/"รับของสำเร็จ" (ชีท จัดของ/รับของ ของทีมอื่น บางแถวไม่มีสาขานำหน้า จึงต้องเช็คทั้งแบบมี/ไม่มีสาขาด้วย)
+  // "ยกเลิกแล้ว" มาจากสองที่: ตาราง SQL dbo.store_cancelled_doc (ปุ่มยกเลิกเขียนลงที่นี่แล้ว)
+  // + ชีท "ยกเลิกใบเบิก" ของเก่าก่อนย้าย (มากับ getPendingOrderStatus) — รวมกันเป็นชุดเดียว
   const loadPendingOrderStatus = async () => {
-    try {
-      const res = await apiCall('getPendingOrderStatus', {});
-      if (res.status === 'success') {
-        setPulledOrderKeys(new Set(res.data?.pulled || []));
-        setCancelledOrderKeys(new Set(res.data?.cancelled || []));
-        setPreparingOrderKeys(new Set(res.data?.preparing || []));
-        setReceivedOrderKeys(new Set(res.data?.received || []));
-      }
-    } catch (e) { /* เช็คสถานะพิเศษไม่ได้ก็ไม่เป็นไร แสดงแค่ "รอรับของ" ตามปกติ */ }
+    const [sheetRes, sqlRes] = await Promise.allSettled([
+      apiCall('getPendingOrderStatus', {}),
+      apiCall('getCancelledOrders', {}),
+    ]);
+    const sheet = sheetRes.status === 'fulfilled' && sheetRes.value?.status === 'success' ? sheetRes.value.data || {} : null;
+    const sqlCancelled = sqlRes.status === 'fulfilled' && sqlRes.value?.status === 'success' ? sqlRes.value.data || [] : [];
+    // เช็คสถานะพิเศษไม่ได้ก็ไม่เป็นไร แสดงแค่ "ส่งใบเบิกแล้ว" ตามปกติ
+    if (sheet) {
+      setPulledOrderKeys(new Set(sheet.pulled || []));
+      setPreparingOrderKeys(new Set(sheet.preparing || []));
+      setReceivedOrderKeys(new Set(sheet.received || []));
+    }
+    if (sheet || sqlCancelled.length) {
+      setCancelledOrderKeys(new Set([...(sheet?.cancelled || []), ...sqlCancelled]));
+    }
   };
   const orderStatusKey = (order, branchOverride) => `${(order.branchName || branchOverride || '').toLowerCase()}-${order.no}`;
   // จัดของ/รับของ บางแถวเก็บแค่เลขที่ใบเบิกเปล่าๆ ไม่มีสาขานำหน้า (ข้อมูลจากทีมอื่น ไม่ได้มาตรฐานเดียวกันทั้งหมด)

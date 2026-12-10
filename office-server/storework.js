@@ -14,7 +14,7 @@
 
 // ฐานข้อมูลคือ InventoryNarai ตัวเดียวกับตารางสต๊อก จึงใช้ stockDb ไม่ใช่ hrDb
 import { sql, stockDb } from './hr-db.js';
-import { branchFor, branchGroup } from './hr-session.js';
+import { branchFor, branchGroup, branchCodes } from './hr-session.js';
 
 const { queryRead, withTransaction } = stockDb;
 // คำสั่งเขียนที่ไม่ต้องอ่านผลลัพธ์ — ใช้ตัวเดียวกับการอ่าน (กติกาเดียวกับ stock.js)
@@ -180,6 +180,78 @@ async function approveReceivedEdit(body) {
     throw badRequest('ไม่พบรายการที่ตรงกันในตารางรับของ (เลขที่ใบเบิก + รหัสสินค้า)');
   }
   return { docNo, itemKey, approvedAt: updated[0].approved_at || approvedAt || null };
+}
+
+/** เลขที่ใบเบิกให้อยู่รูปเดียวกัน — ตัด quote/.0 ท้าย/0 นำหน้า (ชีทเก่าเคยเก็บเป็นตัวเลข) */
+const normOrderNo = (v) => str(v).replace(/^'/, '').replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+
+/**
+ * สาขากดยกเลิกใบเบิกค้าง (หน้านับสต๊อก → ใบเบิกที่ยังไม่ได้รับของ → ✕)
+ *
+ * เดิม Apps Script จดลงชีท "ยกเลิกใบเบิก" — ตอนนี้เขียนตาราง dbo.store_cancelled_doc ตรง
+ * ตารางเดียวกับที่ storefct (โกดัง) อ่านอยู่ และหน้าแพลนสินค้าของ office (naraipizzeria) อ่านไปตัดยอด
+ * ใบสั่งจริงใน POS (myfbdata.orderd) ไม่ได้ถูกลบ — ตารางนี้คือ "ธงยกเลิก" อย่างเดียว
+ *
+ * doc_no = "รหัสสาขาตัวใหญ่-เลขที่" เช่น IPR-2258 — รูปเดียวกับที่ storefct ประกอบจากชีทตอน import
+ * กดซ้ำ = ไม่ทับเวลา/คนยกเลิกเดิม (ยกเลิกครั้งแรกคือข้อเท็จจริง)
+ */
+async function cancelPendingOrder(body, session) {
+  // สิทธิ์: สาขาตัวเองเท่านั้น (สิทธิ์ all เลือกได้ทุกสาขา) — branchFor โยน 403 ถ้าขอข้ามสาขา
+  const branch = str(branchFor(session, body.branch)).toUpperCase();
+  const orderNo = normOrderNo(body.orderNo);
+  if (!branch || branch === 'ALL') throw badRequest('ไม่ระบุสาขา');
+  if (!/^\d+$/.test(orderNo)) throw badRequest('เลขที่ใบเบิกไม่ถูกต้อง');
+  const docNo = `${branch}-${orderNo}`;
+  const now = bangkokNow();
+
+  const rows = await runSql(
+    `MERGE dbo.store_cancelled_doc WITH (HOLDLOCK) AS t
+     USING (SELECT @doc_no AS doc_no) AS s ON t.doc_no = s.doc_no
+     WHEN NOT MATCHED THEN INSERT
+       (doc_no, branch, order_date, del_date, item_count, recorder, cancelled_at, source)
+       VALUES (@doc_no, @branch, CONVERT(DATE, @order_date, 23), CONVERT(DATE, @del_date, 23),
+               @item_count, @recorder, CONVERT(DATETIME2(0), @cancelled_at, 120), N'app')
+     OUTPUT $action AS act;`,
+    {
+      doc_no: { type: sql.NVarChar(50), value: docNo },
+      branch: { type: sql.NVarChar(50), value: branch },
+      order_date: { type: sql.NVarChar(10), value: ymd(String(body.orderDate || '').slice(0, 10)) },
+      del_date: { type: sql.NVarChar(10), value: ymd(String(body.deldate || '').slice(0, 10)) },
+      item_count: { type: sql.Int, value: Math.max(0, Math.round(num(body.itemCount))) },
+      recorder: { type: sql.NVarChar(255), value: str(session?.username) || str(body.recorder) || 'Unknown' },
+      cancelled_at: { type: sql.NVarChar(19), value: `${now.date} ${now.time}` },
+    }
+  );
+
+  const already = rows.length === 0;   // MERGE ไม่ได้ INSERT = มีอยู่แล้ว
+  return {
+    docNo,
+    already,
+    message: already
+      ? `ใบเบิกเลขที่ ${orderNo} ถูกยกเลิกไว้แล้ว`
+      : `บันทึกยกเลิกใบเบิกเลขที่ ${orderNo} เรียบร้อยแล้ว`,
+  };
+}
+
+/**
+ * คีย์ใบที่ยกเลิก "สาขา-เลขที่" (ตัวพิมพ์เล็ก) — หน้าใบเบิกค้างของแอปสาขาใช้ขึ้นสถานะ "ยกเลิกแล้ว"
+ * รูปเดียวกับ cancelled ของ Apps Script getPendingOrderStatus เดิม หน้าเว็บจึงรวมสองชุดได้ตรง ๆ
+ * สาขาทั่วไปเห็นเฉพาะกลุ่มสาขาตัวเอง สิทธิ์ all เห็นทั้งหมด
+ */
+async function getCancelledOrders(body, session) {
+  const rows = await queryRead(`SELECT doc_no, branch FROM dbo.store_cancelled_doc`);
+  // คนที่สังกัดหลายสาขา ('SUM, IPR') เห็นครบทุกสาขาที่สังกัด + รหัสพี่น้อง (zjp/sjp)
+  const mine = session && !session.isAll
+    ? branchCodes(session.branch).flatMap((c) => branchGroup(c))
+    : null;
+  return rows
+    .map((r) => str(r.doc_no).toLowerCase())
+    .filter((k) => {
+      if (!k) return false;
+      if (!mine) return true;
+      const i = k.lastIndexOf('-');
+      return i > 0 && mine.includes(k.slice(0, i));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +695,9 @@ export const STORE_WORK_ACTIONS = {
   getStoreReceivingDetail,
   getStorePendingEditApprovals,
   importStoreRows,
+  // แอปสาขา: ปุ่มยกเลิกใบเบิกค้าง (เดิมอยู่ Apps Script)
+  cancelPendingOrder,
+  getCancelledOrders,
 };
 
 /** action ที่อ่านอย่างเดียว — ปลอดภัยที่จะลองใหม่เมื่อเน็ตสะดุด (ดู READ_ONLY ใน api/schedule.js) */
@@ -634,4 +709,5 @@ export const STORE_WORK_READ_ONLY = [
   'getStoreFulfillmentDetail',
   'getStoreReceivingDetail',
   'getStorePendingEditApprovals',
+  'getCancelledOrders',
 ];
